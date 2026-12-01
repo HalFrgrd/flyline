@@ -136,6 +136,8 @@ pub enum KeyEventAction {
     RunFuzzyCancelledHistorySearch,
     #[strum(message = "Clear the screen")]
     ClearScreen,
+    #[strum(message = "Clear the screen while preserving scrollback (CSI 22 J)")]
+    ClearScreenPreserveScrollback,
     #[strum(message = "Clear the text buffer")]
     ClearBuffer,
     #[strum(message = "Delete until start of line")]
@@ -700,6 +702,9 @@ impl KeyEventAction {
             }
             KeyEventAction::ClearScreen => {
                 app.needs_screen_cleared = true;
+            }
+            KeyEventAction::ClearScreenPreserveScrollback => {
+                app.needs_screen_cleared_preserving_scrollback = true;
             }
             KeyEventAction::ClearBuffer => {
                 app.buffer.replace_buffer("");
@@ -4229,6 +4234,17 @@ mod tests {
     }
 
     #[test]
+    fn test_clear_screen_preserve_scrollback_not_bound_by_default() {
+        CLEAR_DEFAULTS.store(false, Ordering::Relaxed);
+        let has_default_binding = get_default_bindings().iter().any(|binding| {
+            binding
+                .actions
+                .contains(&KeyEventAction::ClearScreenPreserveScrollback)
+        });
+        assert!(!has_default_binding);
+    }
+
+    #[test]
     fn test_context_expr_parse_new_vars() {
         let e = ContextExpr::try_from(
             "bufferIsEmpty+bufferIsTrimmedEmpty+tabCompletionEntrySelected+tabCompletionOneResult+tabCompletionNoFilteredResults+tabCompletionNoResults+multilineBuffer",
@@ -4320,6 +4336,10 @@ mod tests {
                 == KeyEventAction::InlineSuggestionAccept
         );
         assert!(KeyEventAction::try_from("clearBuffer").unwrap() == KeyEventAction::ClearBuffer);
+        assert!(
+            KeyEventAction::try_from("clearScreenPreserveScrollback").unwrap()
+                == KeyEventAction::ClearScreenPreserveScrollback
+        );
         assert!(
             KeyEventAction::try_from("flycompAskNextChoice").unwrap()
                 == KeyEventAction::FlycompAskNextChoice
@@ -4509,6 +4529,20 @@ mod tests {
             .collect::<Vec<_>>();
 
         assert!(values.contains(&"always=PREFIX_DELIMsubmitOrNewlineNO_SUFFIX".to_string()));
+    }
+
+    #[test]
+    fn test_possible_context_action_completions_include_clear_screen_preserve_scrollback() {
+        let values =
+            possible_context_action_completions(std::ffi::OsStr::new("always=clearScreenP"))
+                .into_iter()
+                .map(|c| c.get_value().to_string_lossy().to_string())
+                .collect::<Vec<_>>();
+
+        assert!(
+            values
+                .contains(&"always=PREFIX_DELIMclearScreenPreserveScrollbackNO_SUFFIX".to_string())
+        );
     }
 
     #[test]
