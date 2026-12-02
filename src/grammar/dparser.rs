@@ -88,10 +88,26 @@ impl Annotations {
     }
 }
 
+/// Tracks an auto-inserted closing character that is temporarily shadowed (for example absorbed
+/// into an unclosed quote `Word` token or backslash escape, or temporarily paired with a
+/// different opener while an inner construct is incomplete) so its auto-inserted status can be
+/// restored once the surrounding syntax becomes balanced again.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ShadowedAutoInsertedCloser {
+    /// Byte offset of this closer relative to `token.position.byte`.
+    pub relative_byte_offset: usize,
+    /// The auto-inserted closing character.
+    pub ch: char,
+    /// Byte offset in the buffer of the originally paired opening token, or `None` if the closer
+    /// was synthesized without a structural opener (such as `(()`).
+    pub opener_byte_pos: Option<usize>,
+}
+
 #[derive(Debug, Clone)]
 pub struct AnnotatedToken {
     pub token: Token,
     pub annotations: Annotations,
+    pub(crate) shadowed_auto_inserted_closers: Vec<ShadowedAutoInsertedCloser>,
 }
 
 impl AnnotatedToken {
@@ -99,6 +115,7 @@ impl AnnotatedToken {
         Self {
             token,
             annotations: Annotations::default(),
+            shadowed_auto_inserted_closers: Vec::new(),
         }
     }
 }
@@ -145,55 +162,158 @@ impl DParser {
         old_tokens: &[AnnotatedToken],
     ) -> Vec<AnnotatedToken> {
         let mut new_tokens = Self::parse_and_annotate(input);
+        if old_tokens.is_empty() {
+            return new_tokens;
+        }
 
-        // Go from the left while we see identical tokens and mark any closing tokens in new_tokens as auto-inserted if the corresponding token in old_tokens was auto-inserted.
-        for (old, new) in old_tokens.iter().zip(new_tokens.iter_mut()) {
-            if old.token.kind != new.token.kind || old.token.value != new.token.value {
-                break;
-            }
+        let mut candidates: Vec<(usize, char, Option<usize>)> = Vec::new();
+        for (old_idx, old_tok) in old_tokens.iter().enumerate() {
             if let Some(ClosingAnnotation {
-                opening_idx: old_opening_idx,
+                opening_idx,
                 is_auto_inserted: true,
-            }) = &old.annotations.closing
+            }) = &old_tok.annotations.closing
             {
-                match &mut new.annotations.closing {
-                    Some(new_closing) if *old_opening_idx == new_closing.opening_idx => {
-                        new_closing.is_auto_inserted = true;
-                    }
-                    None => {
-                        // Token kind isn't paired by dparser nesting (e.g. `]`).
-                        // Preserve the auto-inserted flag from the previous parse.
-                        new.annotations.closing = Some(ClosingAnnotation {
-                            opening_idx: *old_opening_idx,
-                            is_auto_inserted: true,
-                        });
-                    }
-                    _ => {}
+                let tok_start = old_tok.token.byte_range().start;
+                let old_opener_pos = old_tokens
+                    .get(*opening_idx)
+                    .filter(|op| op.annotations.opening == Some(OpeningState::Matched(old_idx)))
+                    .map(|op| op.token.byte_range().start);
+                for (rel_offset, ch) in old_tok.token.value.char_indices() {
+                    candidates.push((tok_start + rel_offset, ch, old_opener_pos));
                 }
+            }
+
+            for shadowed in &old_tok.shadowed_auto_inserted_closers {
+                let old_closer_pos =
+                    old_tok.token.byte_range().start + shadowed.relative_byte_offset;
+                candidates.push((old_closer_pos, shadowed.ch, shadowed.opener_byte_pos));
             }
         }
 
-        // Go from the right while we see identical tokens and do the same.
-        for (old, new) in old_tokens.iter().rev().zip(new_tokens.iter_mut().rev()) {
-            if old.token.kind != new.token.kind || old.token.value != new.token.value {
-                break;
+        if candidates.is_empty() {
+            return new_tokens;
+        }
+
+        let total_old_len: usize = old_tokens.iter().map(|t| t.token.value.len()).sum();
+        let mut old_input = String::with_capacity(total_old_len);
+        for t in old_tokens {
+            old_input.push_str(&t.token.value);
+        }
+
+        let old_bytes = old_input.as_bytes();
+        let new_bytes = input.as_bytes();
+        let old_len = old_bytes.len();
+        let new_len = new_bytes.len();
+
+        // Align the unchanged suffix first (right-biased) so edits made at the cursor immediately
+        // to the left of an existing auto-inserted closer keep that closer anchored to the right.
+        let common_suffix = old_bytes
+            .iter()
+            .rev()
+            .zip(new_bytes.iter().rev())
+            .take_while(|(a, b)| a == b)
+            .count();
+
+        let max_prefix = old_len.min(new_len) - common_suffix;
+        let common_prefix = old_bytes[..max_prefix]
+            .iter()
+            .zip(&new_bytes[..max_prefix])
+            .take_while(|(a, b)| a == b)
+            .count();
+
+        let suffix_start_old = old_len - common_suffix;
+        let map_pos = |old_pos: usize| -> Option<usize> {
+            if old_pos < common_prefix {
+                Some(old_pos)
+            } else if old_pos >= suffix_start_old && old_pos < old_len {
+                Some(old_pos + new_len - old_len)
+            } else {
+                None
             }
-            if let Some(ClosingAnnotation {
-                opening_idx: old_opening_idx,
-                is_auto_inserted: true,
-            }) = &old.annotations.closing
+        };
+
+        for (old_closer_pos, ch, old_opener_pos) in candidates {
+            let Some(new_closer_pos) = map_pos(old_closer_pos) else {
+                continue;
+            };
+            if !input
+                .get(new_closer_pos..)
+                .is_some_and(|tail| tail.starts_with(ch))
             {
-                match &mut new.annotations.closing {
-                    Some(new_closing) => {
-                        new_closing.is_auto_inserted = true;
+                continue;
+            }
+
+            let new_opener_pos = match old_opener_pos {
+                Some(op_pos) => {
+                    let Some(mapped_op) = map_pos(op_pos) else {
+                        continue;
+                    };
+                    if mapped_op >= new_closer_pos {
+                        continue;
                     }
-                    None => {
-                        new.annotations.closing = Some(ClosingAnnotation {
-                            opening_idx: *old_opening_idx,
-                            is_auto_inserted: true,
-                        });
-                    }
+                    Some(mapped_op)
                 }
+                None => None,
+            };
+
+            let Some(tok_idx) = new_tokens
+                .iter()
+                .position(|t| t.token.byte_range().contains(&new_closer_pos))
+            else {
+                continue;
+            };
+
+            let matched_opener_pos =
+                new_tokens[tok_idx]
+                    .annotations
+                    .closing
+                    .as_ref()
+                    .and_then(|closing| {
+                        new_tokens
+                            .get(closing.opening_idx)
+                            .filter(|op| {
+                                op.annotations.opening == Some(OpeningState::Matched(tok_idx))
+                            })
+                            .map(|op| op.token.byte_range().start)
+                    });
+
+            let tok_start = new_tokens[tok_idx].token.byte_range().start;
+
+            if let Some(actual_op_pos) = matched_opener_pos {
+                if new_opener_pos.is_none_or(|expected_op| expected_op == actual_op_pos) {
+                    if tok_start == new_closer_pos
+                        && let Some(closing) = new_tokens[tok_idx].annotations.closing.as_mut()
+                    {
+                        closing.is_auto_inserted = true;
+                    }
+                    continue;
+                }
+            } else if new_opener_pos.is_none()
+                && tok_start == new_closer_pos
+                && matches!(
+                    new_tokens[tok_idx].token.kind,
+                    TokenKind::RParen | TokenKind::RBracket | TokenKind::RBrace
+                )
+            {
+                new_tokens[tok_idx].annotations.closing = Some(ClosingAnnotation {
+                    opening_idx: 0,
+                    is_auto_inserted: true,
+                });
+                continue;
+            }
+
+            let shadowed_entry = ShadowedAutoInsertedCloser {
+                relative_byte_offset: new_closer_pos - tok_start,
+                ch,
+                opener_byte_pos: new_opener_pos,
+            };
+            if !new_tokens[tok_idx]
+                .shadowed_auto_inserted_closers
+                .contains(&shadowed_entry)
+            {
+                new_tokens[tok_idx]
+                    .shadowed_auto_inserted_closers
+                    .push(shadowed_entry);
             }
         }
 
@@ -1216,26 +1336,61 @@ impl DParser {
         false
     }
 
+    /// Returns `true` if `token` is a closing delimiter or shell operator before which an opening
+    /// pair character should still auto-close (even when inserting a temporary unclosed quote
+    /// causes the lexer to absorb this token into a quoted `Word`).
+    fn is_delimiter_or_operator_before_autoclose(token: &AnnotatedToken) -> bool {
+        token.annotations.closing.is_some()
+            || matches!(
+                token.token.kind,
+                TokenKind::RParen
+                    | TokenKind::DoubleRParen
+                    | TokenKind::RBrace
+                    | TokenKind::RBracket
+                    | TokenKind::DoubleRBracket
+                    | TokenKind::Pipe
+                    | TokenKind::Or
+                    | TokenKind::And
+                    | TokenKind::Background
+                    | TokenKind::Semicolon
+                    | TokenKind::DoubleSemicolon
+                    | TokenKind::Newline
+                    | TokenKind::Less
+                    | TokenKind::Great
+                    | TokenKind::DGreat
+                    | TokenKind::InputDup
+                    | TokenKind::OutputDup
+                    | TokenKind::ReadWrite
+                    | TokenKind::Clobber
+            )
+    }
+
     /// Returns the closing character that should be automatically inserted after the character `c`
     /// was typed at byte position `just_inserted_pos`.
     ///
-    /// `tokens` must come from parsing the buffer *after* `c` was inserted. This lets the caller
-    /// ask dparser whether the freshly inserted character is acting as a new opener or as a
-    /// closer in the current parse state.
+    /// `tokens` must come from parsing the buffer *after* `c` was inserted, while
+    /// `tokens_before_insertion` comes from parsing the buffer *before* `c` was inserted. This
+    /// lets the caller ask dparser whether the freshly inserted character is acting as a new
+    /// opener or as a closer in the current parse state without mistaking outer closers absorbed
+    /// by a temporarily unclosed quote for an existing word.
     pub fn closing_char_to_insert_after_insertion(
         tokens: &[AnnotatedToken],
+        tokens_before_insertion: &[AnnotatedToken],
         c: char,
         just_inserted_pos: usize,
     ) -> Option<char> {
         let default_closing = surround_closing_char(c)?;
 
-        // Never auto-close inside a comment.
+        // Never auto-close inside a comment, or when the freshly inserted character was lexed as
+        // literal word content (such as backslash-escaped `\"`, `\'`, `\(`, or literal characters
+        // inside a double-quoted or single-quoted string).
         if tokens.iter().any(|t| {
-            t.token
+            (t.token
                 .byte_range()
                 .to_inclusive()
                 .contains(&just_inserted_pos)
-                && matches!(t.token.kind, TokenKind::Comment)
+                && matches!(t.token.kind, TokenKind::Comment))
+                || (t.token.byte_range().contains(&just_inserted_pos) && t.token.kind.is_word())
         }) {
             return None;
         }
@@ -1248,18 +1403,26 @@ impl DParser {
             Self::is_inside_cmdsubst_or_backtick(tokens, just_inserted_pos);
         let inserted_end = just_inserted_pos + c.len_utf8();
 
+        let was_before_delimiter_or_operator = tokens_before_insertion
+            .iter()
+            .find(|t| t.token.byte_range().contains(&just_inserted_pos))
+            .is_some_and(Self::is_delimiter_or_operator_before_autoclose);
+
         // If a word token begins immediately after the inserted character, we inserted the quote
         // right before or in the middle of an existing word. Auto-closing would wrap only an
-        // empty string and leave that word outside the quotes.
-        let is_before_word = tokens.iter().any(|t| {
-            t.token.kind.is_word()
-                && t.token.byte_range().start == inserted_end
-                && t.token
-                    .value
-                    .chars()
-                    .next()
-                    .is_some_and(|ch| !ch.is_whitespace())
-        });
+        // empty string and leave that word outside the quotes. Ignore tokens that were closing
+        // delimiters or operators prior to insertion and only became a `Word` because `c` opened
+        // an unclosed quote.
+        let is_before_word = !was_before_delimiter_or_operator
+            && tokens.iter().any(|t| {
+                t.token.kind.is_word()
+                    && t.token.byte_range().start == inserted_end
+                    && t.token
+                        .value
+                        .chars()
+                        .next()
+                        .is_some_and(|ch| !ch.is_whitespace())
+            });
 
         // Inside a single-quoted string nothing is special – no auto-closing at all.
         if is_inside_single_quote {
