@@ -1219,15 +1219,19 @@ impl DParser {
     /// Returns the closing character that should be automatically inserted after the character `c`
     /// was typed at byte position `just_inserted_pos`.
     ///
-    /// `tokens` must come from parsing the buffer *after* `c` was inserted. This lets the caller
-    /// ask dparser whether the freshly inserted character is acting as a new opener or as a
-    /// closer in the current parse state.
+    /// `tokens_after_insertion` must come from parsing the buffer *after* `c` was inserted so we
+    /// can ask dparser whether the freshly inserted character is acting as a new opener or as a
+    /// closer in the current parse state. `tokens_before_insertion` tells us whether the cursor
+    /// was right before a closing delimiter, which an unclosed quote in the post-insertion parse
+    /// would otherwise disguise as a word.
     pub fn closing_char_to_insert_after_insertion(
-        tokens: &[AnnotatedToken],
+        tokens_before_insertion: &[AnnotatedToken],
+        tokens_after_insertion: &[AnnotatedToken],
         c: char,
         just_inserted_pos: usize,
     ) -> Option<char> {
         let default_closing = surround_closing_char(c)?;
+        let tokens = tokens_after_insertion;
 
         // Never auto-close inside a comment.
         if tokens.iter().any(|t| {
@@ -1248,6 +1252,17 @@ impl DParser {
             Self::is_inside_cmdsubst_or_backtick(tokens, just_inserted_pos);
         let inserted_end = just_inserted_pos + c.len_utf8();
 
+        // An unclosed quote turns the closing delimiter after it into a word token, so a closer
+        // that was at the cursor before insertion must not count as an existing word below.
+        let was_before_closer = tokens_before_insertion.iter().any(|t| {
+            t.token.byte_range().start == just_inserted_pos
+                && t.annotations.closing.is_some()
+                && !matches!(
+                    t.token.kind,
+                    TokenKind::Fi | TokenKind::Done | TokenKind::Esac
+                )
+        });
+
         // If a word token begins immediately after the inserted character, we inserted the quote
         // right before or in the middle of an existing word. Auto-closing would wrap only an
         // empty string and leave that word outside the quotes.
@@ -1259,7 +1274,7 @@ impl DParser {
                     .chars()
                     .next()
                     .is_some_and(|ch| !ch.is_whitespace())
-        });
+        }) && !was_before_closer;
 
         // Inside a single-quoted string nothing is special – no auto-closing at all.
         if is_inside_single_quote {
