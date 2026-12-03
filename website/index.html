@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>flyline.sh — Try Flyline in your browser</title>
+  </head>
+  <body>
+    <div id="app">
+      <header class="topbar">
+        <div class="brand">
+          <span class="logo">flyline<span class="tld">.sh</span></span>
+          <span class="tagline">Rust-powered GNU Readline replacement for Bash — running locally in Linux/Wasm</span>
+        </div>
+        <div class="controls">
+          <span id="status-pill" class="status-pill booting">Booting Linux…</span>
+          <button id="btn-tutorial" class="btn primary" disabled title="Inject flyline run-tutorial">
+            Run Tutorial
+          </button>
+          <button id="btn-reset" class="btn" disabled title="Restart Bash session">
+            Reset Shell
+          </button>
+          <button id="btn-copy-install" class="btn" title="Copy quick install command">
+            Copy Install
+          </button>
+        </div>
+      </header>
+
+      <main class="terminal-wrap">
+        <div id="terminal"></div>
+        <div id="unsupported-banner" class="unsupported hidden">
+          <h2>Browser missing WebAssembly JSPI</h2>
+          <p id="unsupported-reason"></p>
+          <p>
+            Flyline's in-browser Linux sandbox runs on
+            <a href="https://github.com/pithings/unkernel" target="_blank" rel="noreferrer">unkernel</a>
+            and requires Chrome/Edge 137+, Firefox 153+, or Safari 27+.
+          </p>
+        </div>
+      </main>
+
+      <footer class="footer">
+        <span>
+          Try: <code>flyline run-tutorial</code> · <code>Ctrl+R</code> fuzzy history · <code>flyline &lt;Tab&gt;</code> settings · click prompt/text with mouse
+        </span>
+        <span id="stats-text" class="stats">Powered by unkernel (Linux 7.x on WebAssembly)</span>
+      </footer>
+    </div>
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>

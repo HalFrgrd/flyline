@@ -1,0 +1,127 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+WEBSITE_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
+WORK_DIR="$(mktemp -d)"
+trap 'rm -rf "$WORK_DIR"' EXIT
+
+ALPINE_MIRROR="https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64"
+UNKERNEL_TAG="v0.3.0-261202-b033dc7"
+FLYLINE_TAG="v1.11.0"
+
+mkdir -p "$WEBSITE_DIR/public/distros" "$WEBSITE_DIR/public/assets" "$WEBSITE_DIR/.cache" "$WORK_DIR/rootfs"
+
+# 1. Fetch official unkernel Alpine EROFS image if not already present
+if [ ! -f "$WEBSITE_DIR/public/distros/alpine.erofs" ]; then
+  echo "Downloading unkernel alpine.erofs ($UNKERNEL_TAG)..."
+  curl -sSfL -o "$WEBSITE_DIR/public/distros/alpine.erofs" \
+    "https://github.com/pithings/unkernel/releases/download/${UNKERNEL_TAG}/alpine.erofs"
+fi
+
+# 2. Fetch flyline aarch64-unknown-linux-musl release if not already present
+if [ ! -f "$WEBSITE_DIR/.cache/libflyline.so" ]; then
+  echo "Downloading libflyline.so ($FLYLINE_TAG aarch64-unknown-linux-musl)..."
+  curl -sSfL -o "$WORK_DIR/libflyline.tar.gz" \
+    "https://github.com/HalFrgrd/flyline/releases/download/${FLYLINE_TAG}/libflyline-${FLYLINE_TAG}-aarch64-unknown-linux-musl.tar.gz"
+  tar -xzf "$WORK_DIR/libflyline.tar.gz" -C "$WORK_DIR"
+  cp "$WORK_DIR"/libflyline.so* "$WEBSITE_DIR/.cache/libflyline.so"
+fi
+
+# 3. Resolve & download minimal Alpine 3.24 aarch64 packages for GNU Bash + libflyline deps
+echo "Resolving Alpine 3.24 aarch64 packages..."
+curl -sSfL "$ALPINE_MIRROR/APKINDEX.tar.gz" | tar -xzO APKINDEX > "$WORK_DIR/APKINDEX"
+
+PKGS=(bash readline libncursesw ncurses-terminfo-base libgcc bash-completion)
+for pkg in "${PKGS[@]}"; do
+  ver=$(awk -v target="$pkg" 'BEGIN{RS="\n\n"; FS="\n"} {p=""; v=""; for(i=1;i<=NF;i++){if($i~/^P:/) p=substr($i,3); if($i~/^V:/) v=substr($i,3)} if(p==target){print v; exit}}' "$WORK_DIR/APKINDEX")
+  if [ -z "$ver" ]; then
+    echo "Failed to resolve package: $pkg" >&2
+    exit 1
+  fi
+  apk_file="${pkg}-${ver}.apk"
+  echo "  Fetching $apk_file..."
+  curl -sSfL -o "$WORK_DIR/$apk_file" "$ALPINE_MIRROR/$apk_file"
+  tar -xzf "$WORK_DIR/$apk_file" -C "$WORK_DIR/rootfs" --warning=no-unknown-keyword 2>/dev/null || \
+    tar -xzf "$WORK_DIR/$apk_file" -C "$WORK_DIR/rootfs"
+done
+
+# Remove APK metadata files from rootfs overlay
+rm -f "$WORK_DIR/rootfs"/.PKGINFO "$WORK_DIR/rootfs"/.SIGN.* "$WORK_DIR/rootfs"/.trigger \
+      "$WORK_DIR/rootfs"/.pre-* "$WORK_DIR/rootfs"/.post-*
+
+# 4. Install libflyline.so into /usr/lib/bash/
+mkdir -p "$WORK_DIR/rootfs/usr/lib/bash"
+cp "$WEBSITE_DIR/.cache/libflyline.so" "$WORK_DIR/rootfs/usr/lib/bash/libflyline.so"
+chmod 755 "$WORK_DIR/rootfs/usr/lib/bash/libflyline.so"
+
+# 5. Seed /home/user demo environment
+mkdir -p "$WORK_DIR/rootfs/home/user/demo/src" "$WORK_DIR/rootfs/home/user/demo/docs"
+
+cat > "$WORK_DIR/rootfs/home/user/demo/README.md" << 'EOF'
+# Welcome to the Flyline Browser Playground!
+
+Try these right here in Bash:
+- Run `flyline run-tutorial` for the interactive walkthrough
+- Start typing `echo` or `ls` to see inline history autosuggestions (press Right Arrow or Tab)
+- Press `Ctrl+R` or `Up` to try fuzzy history search
+- Click anywhere in the command line or on prompt path segments with your mouse
+- Type `flyline ` and press `Tab` to explore live settings & completions
+EOF
+
+cat > "$WORK_DIR/rootfs/home/user/demo/src/hello.sh" << 'EOF'
+#!/usr/bin/env bash
+echo "Hello from Flyline running inside Linux-on-WebAssembly (unkernel)!"
+EOF
+chmod +x "$WORK_DIR/rootfs/home/user/demo/src/hello.sh"
+
+cat > "$WORK_DIR/rootfs/home/user/demo/docs/notes.txt" << 'EOF'
+Flyline is a Rust-based GNU Readline replacement loaded directly into Bash via `enable -f`.
+Running natively inside a real Linux 7.x kernel compiled to WebAssembly (unkernel).
+EOF
+
+cat > "$WORK_DIR/rootfs/home/user/.bash_history" << 'EOF'
+flyline run-tutorial
+ls -la src/
+cat README.md
+./src/hello.sh
+uname -a
+flyline --help
+flyline mouse --mode enabled
+echo "Try typing 'echo' or pressing Ctrl+R for fuzzy search!"
+grep -rn "Flyline" .
+find . -maxdepth 2 -type f
+EOF
+
+cat > "$WORK_DIR/rootfs/home/user/.bashrc" << 'EOF'
+export TERM="${TERM:-xterm-256color}"
+export COLORTERM="${COLORTERM:-truecolor}"
+export HISTSIZE=1000
+export HISTFILESIZE=2000
+
+# Load bash-completion if available
+if [ -f /usr/share/bash-completion/bash_completion ]; then
+  source /usr/share/bash-completion/bash_completion
+fi
+
+# Clean colorful prompt
+export PS1='\[\e[1;36m\]\u@flyline.sh\[\e[0m\]:\[\e[1;34m\]\w\[\e[0m\]\$ '
+
+# Load Flyline!
+if [ -f /usr/lib/bash/libflyline.so ]; then
+  enable -f /usr/lib/bash/libflyline.so flyline
+fi
+EOF
+
+cat > "$WORK_DIR/rootfs/home/user/.bash_profile" << 'EOF'
+[ -f ~/.bashrc ] && source ~/.bashrc
+EOF
+
+# Pack overlay tarball
+echo "Packing flyline-overlay.tar.gz..."
+tar -czf "$WEBSITE_DIR/public/assets/flyline-overlay.tar.gz" -C "$WORK_DIR/rootfs" .
+ls -lh "$WEBSITE_DIR/public/assets/flyline-overlay.tar.gz"
+
+# Sanity-check that Alpine's bash exports dynamic symbols for loadable builtins
+echo "Verifying dynamic symbol exports in Alpine aarch64 bash:"
+readelf --dyn-syms "$WORK_DIR/rootfs/bin/bash" | grep -E "rl_line_buffer|stream_list" | head -n 5
