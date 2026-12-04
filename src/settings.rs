@@ -307,6 +307,9 @@ pub struct Settings {
     pub show_animations: bool,
     /// Whether to show inline history suggestions.
     pub show_inline_history: bool,
+    /// Whether words in the buffer that name existing paths are highlighted
+    /// (files, directories, symlinks, broken symlinks).
+    pub highlight_paths: bool,
     /// Whether to show metadata (index and timestamp) for inline history suggestions.
     pub show_inline_history_metadata: bool,
     /// Which history entries inline suggestions should prefer.
@@ -420,6 +423,7 @@ impl Default for Settings {
             tutorial_step: TutorialStep::default(),
             show_animations: true,
             show_inline_history: true,
+            highlight_paths: true,
             auto_suggest: true,
             auto_suggest_inline: true,
             git_ref_mtime: true,

@@ -198,6 +198,14 @@ pub enum PaletteStyleKind {
     SelectedText,
     #[strum(message = "Syntax highlighting for bash reserved words (e.g. if, while, for)")]
     BashReserved,
+    #[strum(message = "Path highlighting override for existing regular files in the buffer")]
+    PathFile,
+    #[strum(message = "Path highlighting override for existing directories in the buffer")]
+    PathDirectory,
+    #[strum(message = "Path highlighting override for symlinks to existing targets in the buffer")]
+    PathSymlink,
+    #[strum(message = "Path highlighting override for broken symlinks in the buffer")]
+    PathBrokenSymlink,
     #[strum(message = "Style for the right click context menu background")]
     RightClickMenu,
     #[strum(message = "Style for the completion menu scrollbar")]
@@ -239,6 +247,10 @@ pub struct Palette {
     key_sequence_style: Style,
     selected_text: Style,
     bash_reserved: Style,
+    path_file: Option<Style>,
+    path_directory: Option<Style>,
+    path_symlink: Option<Style>,
+    path_broken_symlink: Option<Style>,
     right_click_menu: Style,
     scrollbar: Style,
     rainbow_brackets: [Style; 4],
@@ -327,6 +339,22 @@ impl Palette {
         self.bash_reserved
     }
 
+    pub fn path_file(&self) -> Option<Style> {
+        self.path_file
+    }
+
+    pub fn path_directory(&self) -> Option<Style> {
+        self.path_directory
+    }
+
+    pub fn path_symlink(&self) -> Option<Style> {
+        self.path_symlink
+    }
+
+    pub fn path_broken_symlink(&self) -> Option<Style> {
+        self.path_broken_symlink
+    }
+
     pub fn right_click_menu(&self) -> Style {
         self.right_click_menu
     }
@@ -366,6 +394,10 @@ impl Palette {
             PaletteStyleKind::KeySequenceStyle => self.key_sequence_style = style,
             PaletteStyleKind::SelectedText => self.selected_text = style,
             PaletteStyleKind::BashReserved => self.bash_reserved = style,
+            PaletteStyleKind::PathFile => self.path_file = Some(style),
+            PaletteStyleKind::PathDirectory => self.path_directory = Some(style),
+            PaletteStyleKind::PathSymlink => self.path_symlink = Some(style),
+            PaletteStyleKind::PathBrokenSymlink => self.path_broken_symlink = Some(style),
             PaletteStyleKind::RightClickMenu => self.right_click_menu = style,
             PaletteStyleKind::Scrollbar => self.scrollbar = style,
             PaletteStyleKind::RainbowBracket1 => self.rainbow_brackets[0] = style,
@@ -373,6 +405,19 @@ impl Palette {
             PaletteStyleKind::RainbowBracket3 => self.rainbow_brackets[2] = style,
             PaletteStyleKind::RainbowBracket4 => self.rainbow_brackets[3] = style,
         }
+    }
+
+    /// Remove a path-highlighting override so the style is derived from
+    /// `LS_COLORS` again.
+    pub fn clear_path_override(&mut self, kind: PaletteStyleKind) -> bool {
+        match kind {
+            PaletteStyleKind::PathFile => self.path_file = None,
+            PaletteStyleKind::PathDirectory => self.path_directory = None,
+            PaletteStyleKind::PathSymlink => self.path_symlink = None,
+            PaletteStyleKind::PathBrokenSymlink => self.path_broken_symlink = None,
+            _ => return false,
+        }
+        true
     }
 
     // ── Presets ──────────────────────────────────────────────────────
@@ -416,6 +461,10 @@ impl Palette {
             bash_reserved: Style::default()
                 .fg(Color::Yellow)
                 .add_modifier(Modifier::BOLD),
+            path_file: None,
+            path_directory: None,
+            path_symlink: None,
+            path_broken_symlink: None,
             right_click_menu: Style::default().fg(Color::Black).bg(Color::Gray),
             scrollbar: Style::default()
                 .fg(Color::White)
@@ -467,6 +516,10 @@ impl Palette {
             bash_reserved: Style::default()
                 .fg(Color::Blue)
                 .add_modifier(Modifier::BOLD),
+            path_file: None,
+            path_directory: None,
+            path_symlink: None,
+            path_broken_symlink: None,
             right_click_menu: Style::default().fg(Color::Black).bg(Color::Gray),
             scrollbar: Style::default().fg(Color::Black).bg(Color::Gray),
             rainbow_brackets: [

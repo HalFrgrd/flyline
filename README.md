@@ -540,6 +540,19 @@ If a command lacks a completion script, flyline can invoke [flycomp](https://git
 
 Flycomp settings are configurable with `flyline suggestions flycomp ...`.
 
+### Path highlighting
+Words in the buffer that name an existing path are coloured as you type, using your `$LS_COLORS` (or the standard GNU defaults if it is unset): files, directories, symlinks, and broken symlinks. Quoted paths (`cat "my dir/a b.txt"`), backslash-escaped spaces, and `~`, `~user`, `~+`, `~-` prefixes are supported. Words containing globs, variables or command substitutions are never looked up, nor are heredoc bodies, arithmetic, here-strings or file descriptor numbers. The value in `--opt=path` and `name=path` is coloured too.
+
+```
+flyline editor --highlight-paths false   # turn it off (default: true)
+
+# Optionally override individual slots. `ls-colors` restores the LS_COLORS-derived style
+flyline set-style path-directory="bold blue" path-broken-symlink="bold red"
+flyline set-style path-directory=ls-colors
+```
+
+Without an explicit `or` entry in `LS_COLORS`, broken symlinks use the `unrecognised-command` style so they stay distinguishable from working links.
+
 ### `LS_COLORS` styling
 Flyline styles your filename tab completion results according to `$LS_COLORS`:
 
