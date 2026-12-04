@@ -229,6 +229,24 @@ pub struct SubshellHandle<T> {
     pub receiver: SubshellReceiver<T>,
 }
 
+impl<T> SubshellHandle<T> {
+    /// Kill the child and close the pipes without waiting for it to exit, for
+    /// children that may not be killable right away. The caller must reap the
+    /// returned pid.
+    pub fn abandon(self) -> Pid {
+        let this = std::mem::ManuallyDrop::new(self);
+        // Only signal a child that is still running, so a reused pid is safe.
+        let flags = Some(nix::sys::wait::WaitPidFlag::WNOHANG);
+        if let Ok(nix::sys::wait::WaitStatus::StillAlive) = nix::sys::wait::waitpid(this.pid, flags)
+        {
+            let _ = nix::sys::signal::kill(this.pid, nix::sys::signal::Signal::SIGKILL);
+        }
+        close_fd(this.receiver.payload_fd());
+        close_fd(this.receiver.log_fd());
+        this.pid
+    }
+}
+
 impl<T> Drop for SubshellHandle<T> {
     fn drop(&mut self) {
         let _ = nix::sys::signal::kill(self.pid, nix::sys::signal::Signal::SIGKILL);
@@ -277,6 +295,20 @@ pub fn spawn_subshell<T: Serialize + DeserializeOwned, F>(
 where
     F: FnOnce() -> Option<T>,
 {
+    spawn_subshell_streaming(|tx| {
+        if let Some(payload) = child_task() {
+            tx.send(&payload);
+        }
+    })
+}
+
+/// Like [`spawn_subshell`], but the child may send any number of payloads.
+pub fn spawn_subshell_streaming<T: Serialize + DeserializeOwned, F>(
+    child_task: F,
+) -> Option<SubshellHandle<T>>
+where
+    F: FnOnce(&SubshellSender<T>),
+{
     let (payload_rx, payload_tx) = create_pipe()?;
     let (log_rx, log_tx) = match create_pipe() {
         Some(pipes) => pipes,
@@ -323,9 +355,7 @@ where
 
             let tx = SubshellSender::new(payload_tx);
 
-            if let Some(payload) = child_task() {
-                tx.send(&payload);
-            }
+            child_task(&tx);
 
             crate::logging::set_subshell_ipc_fd(None);
 

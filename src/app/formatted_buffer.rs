@@ -1,5 +1,6 @@
 use std::vec;
 
+use crate::app::path_highlight;
 use crate::content::{SnakeAnimation, Tag};
 use crate::grammar::{AnnotatedToken, ClosingAnnotation, ToInclusiveRange, TokenKind};
 use crate::palette::Palette;
@@ -24,6 +25,34 @@ impl FormattedBuffer {
         self.parts
             .iter()
             .find(|part| part.token.token.byte_range().contains(&byte_pos))
+    }
+
+    /// Restyle words that name existing paths. `tokens` must be the slice this
+    /// buffer was formatted from. Only literal words are matched, so this never
+    /// overrides command, variable or bracket styling.
+    pub fn highlight_paths(&mut self, tokens: &[AnnotatedToken], palette: &Palette) {
+        let styles = path_highlight::path_styles(tokens, palette);
+        self.apply_path_styles(styles);
+    }
+
+    /// Apply a style to each part from the given byte offset, splitting the
+    /// part when the offset is inside it (the value in `--opt=path`).
+    pub(crate) fn apply_path_styles(&mut self, styles: Vec<Option<(Style, usize)>>) {
+        let parts = std::mem::take(&mut self.parts);
+        let mut styles = styles.into_iter();
+        for mut part in parts {
+            match styles.next().flatten() {
+                Some((style, 0)) => part.span.style = style,
+                Some((style, offset)) if offset < part.token.token.value.len() => {
+                    let mut tail = part.split_off(offset);
+                    tail.span.style = style;
+                    self.parts.push(part);
+                    part = tail;
+                }
+                _ => {}
+            }
+            self.parts.push(part);
+        }
     }
 
     /// Create a `FormattedBuffer` from a raw string and cursor position. Only intended for use in tests.
@@ -285,6 +314,28 @@ impl FormattedBufferPart {
             selection_byte_grapheme_idx,
             tooltip,
         }
+    }
+
+    /// Split at a byte offset on a character boundary, returning the tail.
+    fn split_off(&mut self, offset: usize) -> Self {
+        let mut tail = self.clone();
+        let head_len = self.token.token.value[..offset].graphemes(true).count();
+        tail.token.token.value = self.token.token.value.split_off(offset);
+        tail.token.token.position.byte += offset;
+        tail.token.token.position.column += head_len;
+        self.span.content = self.token.token.value.clone().into();
+        tail.span.content = tail.token.token.value.clone().into();
+        for (head, rest) in [
+            (&mut self.cursor_grapheme_idx, &mut tail.cursor_grapheme_idx),
+            (
+                &mut self.selection_byte_grapheme_idx,
+                &mut tail.selection_byte_grapheme_idx,
+            ),
+        ] {
+            *rest = head.and_then(|i| i.checked_sub(head_len));
+            *head = head.filter(|&i| i < head_len);
+        }
+        tail
     }
 
     pub fn normal_span(&self) -> &Span<'static> {

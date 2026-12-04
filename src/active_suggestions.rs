@@ -11,18 +11,10 @@ use ratatui::prelude::*;
 use skim::fuzzy_matcher::arinae::ArinaeMatcher;
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
-use std::sync::LazyLock;
 use std::vec;
 
-pub(crate) static LS_COLORS: LazyLock<Option<lscolors::LsColors>> = LazyLock::new(|| {
-    crate::shell::backend()
-        .env_var("LS_COLORS")
-        .map(|s| lscolors::LsColors::from_string(&s))
-});
-
 pub fn style_for_path(path: &Path) -> Option<Style> {
-    let lscolors_style = LS_COLORS.as_ref()?.style_for_path(path)?;
-    Some(flycontent::utils::lscolors_style_to_ratatui(lscolors_style))
+    crate::ls_colors::LS_STYLES.completion_style(path)
 }
 
 use unicode_width::UnicodeWidthStr;
