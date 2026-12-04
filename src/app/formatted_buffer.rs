@@ -1,5 +1,6 @@
 use std::vec;
 
+use crate::app::path_highlight;
 use crate::content::{SnakeAnimation, Tag};
 use crate::grammar::{AnnotatedToken, ClosingAnnotation, ToInclusiveRange, TokenKind};
 use crate::palette::Palette;
@@ -24,6 +25,44 @@ impl FormattedBuffer {
         self.parts
             .iter()
             .find(|part| part.token.token.byte_range().contains(&byte_pos))
+    }
+
+    /// Restyle words that name existing paths. `tokens` must be the slice this
+    /// buffer was formatted from. Only literal words are matched, so this never
+    /// overrides command, variable or bracket styling.
+    pub fn highlight_paths(&mut self, tokens: &[AnnotatedToken], palette: &Palette) {
+        let styles = path_highlight::path_styles(tokens, palette);
+        self.apply_path_styles(styles);
+    }
+
+    /// Apply the styles of each token: a list of `(byte offset, style)` runs in
+    /// increasing offset order. A run lasts until the next one (or the end of
+    /// the token), and a `None` style keeps the token's own styling. The part
+    /// is split wherever a run starts inside it (a directory in `/usr/bin/ls`,
+    /// or the value in `--opt=path`).
+    pub(crate) fn apply_path_styles(&mut self, styles: Vec<Vec<(usize, Option<Style>)>>) {
+        let parts = std::mem::take(&mut self.parts);
+        let mut styles = styles.into_iter();
+        for mut part in parts {
+            let runs = styles.next().unwrap_or_default();
+            let original_style = part.span.style;
+            let mut consumed = 0;
+            for (offset, style) in runs {
+                let local = offset.saturating_sub(consumed);
+                if local >= part.token.token.value.len() && local > 0 {
+                    break;
+                }
+                if local > 0 {
+                    let tail = part.split_off(local);
+                    self.parts.push(std::mem::replace(&mut part, tail));
+                    consumed = offset;
+                }
+                // A missing path component keeps the token's pre-highlight
+                // styling, not the style of the preceding path component.
+                part.span.style = style.unwrap_or(original_style);
+            }
+            self.parts.push(part);
+        }
     }
 
     /// Create a `FormattedBuffer` from a raw string and cursor position. Only intended for use in tests.
@@ -285,6 +324,28 @@ impl FormattedBufferPart {
             selection_byte_grapheme_idx,
             tooltip,
         }
+    }
+
+    /// Split at a byte offset on a character boundary, returning the tail.
+    fn split_off(&mut self, offset: usize) -> Self {
+        let mut tail = self.clone();
+        let head_len = self.token.token.value[..offset].graphemes(true).count();
+        tail.token.token.value = self.token.token.value.split_off(offset);
+        tail.token.token.position.byte += offset;
+        tail.token.token.position.column += head_len;
+        self.span.content = self.token.token.value.clone().into();
+        tail.span.content = tail.token.token.value.clone().into();
+        for (head, rest) in [
+            (&mut self.cursor_grapheme_idx, &mut tail.cursor_grapheme_idx),
+            (
+                &mut self.selection_byte_grapheme_idx,
+                &mut tail.selection_byte_grapheme_idx,
+            ),
+        ] {
+            *rest = head.and_then(|i| i.checked_sub(head_len));
+            *head = head.filter(|&i| i < head_len);
+        }
+        tail
     }
 
     pub fn normal_span(&self) -> &Span<'static> {
