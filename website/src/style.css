@@ -175,11 +175,14 @@ body {
   --term-color-15: #ffffff;
   --term-font-family: var(--mono);
   --term-font-size: 14px;
-  --term-line-height: 1.25;
-  --term-row-height: 18px;
+  --term-line-height: 1.15;
   border-radius: 0;
   padding: 12px 14px;
   box-shadow: none;
+}
+
+#terminal.wterm .term-box {
+  --term-box-stroke: 1px;
 }
 
 .unsupported {

@@ -76,6 +76,7 @@ terminalEl.addEventListener("contextmenu", (e) => {
 
 const term = new WTerm(terminalEl, {
   autoResize: true,
+  renderer: "webgl",
   onData(data) {
     if (currentShell) {
       currentShell.write(data).catch(() => {});
