@@ -6,3 +6,4 @@ result/
 docker_build/
 **/.antigravitycli/
 .vscode/
+.wrangler/

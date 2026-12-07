@@ -1,6 +1,7 @@
 node_modules/
 dist/
 .wrangler/
+.vite/
 .cache/
 public/assets/
 public/distros/
