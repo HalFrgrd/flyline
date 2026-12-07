@@ -11,6 +11,7 @@
   },
   "dependencies": {
     "@wterm/dom": "latest",
+    "highlight.js": "^11.11.1",
     "unkernel": "latest"
   },
   "devDependencies": {

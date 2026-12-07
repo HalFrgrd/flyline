@@ -1,11 +1,16 @@
 :root {
   color-scheme: dark;
-  --bg: #0b0e14;
-  --surface: #111620;
-  --text: #f0f6fc;
-  --muted: #8b949e;
-  --border: #232c3b;
-  --accent: #38bdf8;
+  --bg: #080808;
+  --term-surface: #000000;
+  --code-surface: #0e0e0e;
+  --bar-surface: #111111;
+  --text: #ededed;
+  --muted: #737373;
+  --border: #242424;
+  --border-strong: #3d3d3d;
+  --mono:
+    "JetBrains Mono", "Berkeley Mono", "IBM Plex Mono", "Fira Code",
+    ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 }
 
 * {
@@ -19,34 +24,128 @@ body {
   min-height: 100%;
   background: var(--bg);
   color: var(--text);
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+  font-family: var(--mono);
+  -webkit-font-smoothing: antialiased;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
 }
 
 .page {
+  width: 100%;
+  max-width: 860px;
+  margin: 0 auto;
   min-height: 100vh;
   display: flex;
   flex-direction: column;
-  align-items: center;
   justify-content: center;
-  gap: 1.5rem;
-  padding: 2.25rem 1.25rem;
+  gap: 2rem;
+  padding: 2.5rem 1.25rem 3.5rem;
 }
 
-.title {
+.hero {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.9rem;
+}
+
+.title-ascii {
   margin: 0;
-  font-size: clamp(2.75rem, 6vw, 4.5rem);
-  font-weight: 800;
-  letter-spacing: -0.04em;
+  font-family: var(--mono);
+  font-size: clamp(6px, 1.45vw, 12.5px);
   line-height: 1;
+  letter-spacing: 0;
+  color: #f5f5f5;
+  text-align: left;
+  user-select: none;
+  white-space: pre;
+}
+
+.subtitle {
+  margin: 0;
+  max-width: 68ch;
+  font-size: 0.85rem;
+  line-height: 1.55;
+  color: var(--muted);
   text-align: center;
+}
+
+.subtitle a {
+  color: var(--text);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  text-decoration-color: #404040;
+}
+
+.subtitle a:hover {
+  text-decoration-color: var(--text);
+}
+
+.sep {
+  color: #404040;
+  margin: 0 0.3rem;
+}
+
+/* Terminal window */
+.terminal-window {
+  width: 100%;
+  border: 1px solid var(--border);
+  border-radius: 2px;
+  background: var(--term-surface);
+}
+
+.terminal-bar {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  padding: 0.45rem 0.75rem;
+  background: var(--bar-surface);
+  border-bottom: 1px solid var(--border);
+  font-size: 0.75rem;
+  color: var(--muted);
+}
+
+.terminal-actions {
+  display: flex;
+  align-items: center;
+}
+
+.text-action {
+  appearance: none;
+  background: none;
+  border: none;
+  padding: 0;
+  font: inherit;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.text-action:hover:not(:disabled) {
+  color: var(--text);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.text-action:disabled {
+  opacity: 0.35;
+  cursor: default;
 }
 
 .terminal-shell {
   position: relative;
   width: 100%;
-  max-width: 960px;
-  height: min(62vh, 560px);
-  min-height: 360px;
+  height: min(56vh, 480px);
+  min-height: 340px;
 }
 
 #terminal {
@@ -55,35 +154,32 @@ body {
 }
 
 #terminal.wterm {
-  --term-bg: var(--surface);
-  --term-fg: #e6edf3;
-  --term-cursor: #38bdf8;
-  --term-color-0: #151a23;
+  --term-bg: var(--term-surface);
+  --term-fg: #ededed;
+  --term-cursor: #ededed;
+  --term-color-0: #171717;
   --term-color-1: #f87171;
-  --term-color-2: #34d399;
-  --term-color-3: #fbbf24;
+  --term-color-2: #4ade80;
+  --term-color-3: #facc15;
   --term-color-4: #60a5fa;
-  --term-color-5: #c084fc;
-  --term-color-6: #38bdf8;
-  --term-color-7: #e6edf3;
-  --term-color-8: #4b5563;
+  --term-color-5: #e879f9;
+  --term-color-6: #67e8f9;
+  --term-color-7: #ededed;
+  --term-color-8: #525252;
   --term-color-9: #fca5a5;
-  --term-color-10: #6ee7b7;
-  --term-color-11: #fde68a;
+  --term-color-10: #86efac;
+  --term-color-11: #fde047;
   --term-color-12: #93c5fd;
-  --term-color-13: #d8b4fe;
-  --term-color-14: #7dd3fc;
+  --term-color-13: #f0abfc;
+  --term-color-14: #a5f3fc;
   --term-color-15: #ffffff;
-  --term-font-family:
-    "JetBrains Mono", "Fira Code", "Cascadia Code", ui-monospace, SFMono-Regular,
-    Menlo, Monaco, Consolas, monospace;
+  --term-font-family: var(--mono);
   --term-font-size: 14px;
   --term-line-height: 1.25;
   --term-row-height: 18px;
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  padding: 14px;
-  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.5);
+  border-radius: 0;
+  padding: 12px 14px;
+  box-shadow: none;
 }
 
 .unsupported {
@@ -96,10 +192,9 @@ body {
   gap: 0.5rem;
   text-align: center;
   padding: 2rem;
-  border-radius: 12px;
-  border: 1px solid var(--border);
-  background: rgba(17, 22, 32, 0.96);
+  background: rgba(0, 0, 0, 0.94);
   color: var(--muted);
+  font-size: 0.85rem;
   z-index: 10;
 }
 
@@ -107,119 +202,233 @@ body {
   display: none;
 }
 
+/* Install section */
 .install {
   width: 100%;
-  max-width: 960px;
   display: flex;
   flex-direction: column;
-  align-items: center;
-  gap: 0.75rem;
+  gap: 0.65rem;
 }
 
-.install-bar {
-  width: 100%;
+.install-prompt {
+  margin: 0;
+  font-size: 0.84rem;
+  color: var(--muted);
+}
+
+.install-prompt code {
+  font-family: var(--mono);
+  font-size: 0.92em;
+  color: var(--text);
+  background: #161616;
+  border: 1px solid var(--border);
+  border-radius: 2px;
+  padding: 0.06em 0.35em;
+}
+
+.cmd-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 0.75rem;
-  padding: 0.65rem 0.9rem;
-  background: var(--surface);
+  gap: 1rem;
+  padding: 0.7rem 0.9rem;
+  background: var(--code-surface);
   border: 1px solid var(--border);
-  border-radius: 10px;
+  border-radius: 2px;
 }
 
-.install-bar code {
-  font-family:
-    "JetBrains Mono", "Fira Code", "Cascadia Code", ui-monospace, SFMono-Regular,
-    Menlo, Monaco, Consolas, monospace;
-  font-size: 0.9rem;
-  color: var(--text);
+.cmd-code {
+  font-family: var(--mono);
+  font-size: 0.88rem;
   overflow-x: auto;
   white-space: nowrap;
+}
+
+/* Flyline's own dark palette token colors for the one-liner */
+.tok-cmd {
+  color: #4ade80;
+}
+
+.tok-bracket {
+  color: #ffd700;
+}
+
+.tok-flag {
+  color: #a3a3a3;
+}
+
+.tok-url {
+  color: #ededed;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  text-decoration-color: #404040;
+}
+
+.tok-url:hover {
+  text-decoration-color: #ededed;
 }
 
 .copy-btn {
   appearance: none;
   flex-shrink: 0;
+  background: transparent;
   border: 1px solid var(--border);
-  background: #1a2232;
-  color: var(--text);
-  font-size: 0.8rem;
-  font-weight: 600;
-  padding: 0.35rem 0.75rem;
-  border-radius: 6px;
+  border-radius: 2px;
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 0.76rem;
+  padding: 0.25rem 0.6rem;
   cursor: pointer;
-  transition: background 0.12s ease, border-color 0.12s ease;
 }
 
 .copy-btn:hover:not(:disabled) {
-  background: #243047;
-  border-color: #3b4a64;
+  color: var(--text);
+  border-color: var(--border-strong);
+  background: #161616;
 }
 
 .copy-btn:disabled {
-  opacity: 0.45;
-  cursor: not-allowed;
+  opacity: 0.35;
+  cursor: default;
 }
 
+/* Collapsible raw script */
 .script-details {
   width: 100%;
+  font-size: 0.8rem;
   color: var(--muted);
-  font-size: 0.85rem;
 }
 
 .script-details summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
   cursor: pointer;
-  text-align: center;
-  user-select: none;
   list-style: none;
-  padding: 0.2rem 0;
+  user-select: none;
+  padding: 0.25rem 0;
 }
 
 .script-details summary::-webkit-details-marker {
   display: none;
 }
 
-.script-details summary:hover {
+.summary-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.summary-left:hover {
   color: var(--text);
 }
 
-.script-actions {
+.disclosure {
+  display: inline-block;
+  transition: transform 0.12s ease;
+}
+
+.script-details[open] .disclosure {
+  transform: rotate(90deg);
+}
+
+.script-panel {
+  margin-top: 0.5rem;
+  border: 1px solid var(--border);
+  border-radius: 2px;
+  background: var(--code-surface);
+}
+
+.script-toolbar {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin-top: 0.6rem;
-  padding: 0.45rem 0.75rem;
-  background: #151c28;
-  border: 1px solid var(--border);
-  border-bottom: none;
-  border-radius: 10px 10px 0 0;
-}
-
-.raw-link {
-  color: var(--accent);
-  text-decoration: none;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  font-size: 0.8rem;
-}
-
-.raw-link:hover {
-  text-decoration: underline;
+  padding: 0.4rem 0.75rem;
+  background: var(--bar-surface);
+  border-bottom: 1px solid var(--border);
+  font-size: 0.75rem;
+  color: var(--muted);
 }
 
 .script-box {
   margin: 0;
-  padding: 0.85rem 1rem;
+  padding: 0.9rem 1rem;
   max-height: 320px;
   overflow: auto;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: 0 0 10px 10px;
-  font-family:
-    "JetBrains Mono", "Fira Code", "Cascadia Code", ui-monospace, SFMono-Regular,
-    Menlo, Monaco, Consolas, monospace;
+  font-family: var(--mono);
   font-size: 0.78rem;
-  line-height: 1.45;
-  color: #cbd5e1;
+  line-height: 1.5;
+  color: var(--text);
   text-align: left;
+}
+
+/* Bash highlighting mapped to Flyline's terminal palette */
+.hljs {
+  background: transparent;
+  color: #ededed;
+}
+
+.hljs-comment,
+.hljs-meta {
+  color: #737373;
+  font-style: italic;
+}
+
+.hljs-keyword,
+.hljs-selector-tag {
+  color: #facc15;
+  font-weight: 600;
+}
+
+.hljs-built_in {
+  color: #4ade80;
+}
+
+.hljs-string,
+.hljs-regexp,
+.hljs-attr {
+  color: #e879f9;
+}
+
+.hljs-variable,
+.hljs-template-variable {
+  color: #67e8f9;
+}
+
+.hljs-title,
+.hljs-title.function_ {
+  color: #4ade80;
+}
+
+.hljs-number,
+.hljs-literal {
+  color: #facc15;
+}
+
+.hljs-subst {
+  color: #ededed;
+}
+
+.hljs-symbol,
+.hljs-operator {
+  color: #a3a3a3;
+}
+
+.footer {
+  margin-top: 0.5rem;
+  text-align: center;
+  font-size: 0.78rem;
+  color: var(--muted);
+}
+
+.footer a {
+  color: var(--text);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  text-decoration-color: #404040;
+}
+
+.footer a:hover {
+  text-decoration-color: var(--text);
 }

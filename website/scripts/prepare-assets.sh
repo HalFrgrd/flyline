@@ -102,10 +102,15 @@ export HISTFILESIZE=2000
 # Clean colorful prompt
 export PS1='\[\e[1;36m\]\u@flyline.sh\[\e[0m\]:\[\e[1;34m\]\w\[\e[0m\]\$ '
 
-# Load Flyline with browser-friendly frame rate (avoids 24fps FP animation overhead in Wasm CPU emulation)
+# Load Flyline with browser-friendly frame rate
 if [ -f /usr/lib/bash/libflyline.so ]; then
   enable -f /usr/lib/bash/libflyline.so flyline
-  flyline --set-frame-rate 2 --show-animations false
+  flyline --set-frame-rate 8
+fi
+
+# Brief welcome line so the terminal isn't blank on load
+if [[ $- == *i* ]]; then
+  printf '\033[90mflyline in bash %s — try \033[0mflyline run-tutorial\033[90m, \033[0mCtrl+R\033[90m, or \033[0mflyline <Tab>\033[0m\n\n' "${BASH_VERSION%%(*}"
 fi
 EOF
 

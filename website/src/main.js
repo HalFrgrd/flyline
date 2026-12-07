@@ -1,18 +1,28 @@
 import "@wterm/dom/css";
 import "./style.css";
 
+import hljs from "highlight.js/lib/core";
+import bash from "highlight.js/lib/languages/bash";
 import { WTerm } from "@wterm/dom";
 import { checkSupport, createKernel } from "unkernel/web";
+
+hljs.registerLanguage("bash", bash);
+
+const INSTALL_CMD = "source <(curl -sSfL https://flyline.sh/install)";
 
 const terminalEl = document.getElementById("terminal");
 const unsupportedBanner = document.getElementById("unsupported-banner");
 const unsupportedReason = document.getElementById("unsupported-reason");
+const btnTutorial = document.getElementById("btn-tutorial");
+const btnReset = document.getElementById("btn-reset");
 const btnCopyCmd = document.getElementById("btn-copy-cmd");
 const btnCopyScript = document.getElementById("btn-copy-script");
-const installCmdEl = document.getElementById("install-cmd");
 const installScriptEl = document.getElementById("install-script");
 
 let installScriptText = "";
+let currentVm = null;
+let currentShell = null;
+let resizeTimer = null;
 
 function wireCopyButton(button, getText) {
   button.addEventListener("click", async () => {
@@ -21,17 +31,17 @@ function wireCopyButton(button, getText) {
     try {
       await navigator.clipboard.writeText(text);
       const prev = button.textContent;
-      button.textContent = "Copied!";
+      button.textContent = "copied";
       setTimeout(() => {
         button.textContent = prev;
       }, 1500);
     } catch {
-      button.textContent = "Copy failed";
+      button.textContent = "failed";
     }
   });
 }
 
-wireCopyButton(btnCopyCmd, () => installCmdEl.textContent.trim());
+wireCopyButton(btnCopyCmd, () => INSTALL_CMD);
 wireCopyButton(btnCopyScript, () => installScriptText);
 
 fetch("/install")
@@ -41,15 +51,12 @@ fetch("/install")
   })
   .then((text) => {
     installScriptText = text;
-    installScriptEl.textContent = text;
+    installScriptEl.innerHTML = hljs.highlight(text, { language: "bash" }).value;
     btnCopyScript.disabled = false;
   })
   .catch(() => {
     installScriptEl.textContent = "Failed to load /install script.";
   });
-
-let currentShell = null;
-let resizeTimer = null;
 
 function schedulePtyResize(cols, rows) {
   clearTimeout(resizeTimer);
@@ -80,10 +87,66 @@ const term = new WTerm(terminalEl, {
   },
 });
 
+async function spawnShell(vm) {
+  if (currentShell) {
+    try {
+      currentShell.close();
+    } catch {}
+    currentShell = null;
+  }
+
+  // Reset terminal private modes (focus/mouse/paste/kitty) and full RIS before spawning a fresh shell
+  term.write("\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1004l\x1b[?1006l\x1b[?2004l\x1b[<u\x1bc");
+
+  term.fit();
+  const sh = await vm.spawn("/bin/bash", ["-l"], {
+    cols: term.cols,
+    rows: term.rows,
+    cwd: "/home/user/demo",
+    env: {
+      TERM: "xterm-256color",
+      COLORTERM: "truecolor",
+    },
+  });
+  currentShell = sh;
+
+  sh.output
+    .pipeTo(
+      new WritableStream({
+        write(chunk) {
+          term.write(chunk);
+        },
+      }),
+    )
+    .catch(() => {});
+
+  sh.ended.then((end) => {
+    if (currentShell === sh) {
+      term.write(
+        `\r\n\x1b[90m[bash exited (${end.type}: ${end.code ?? end.signal ?? 0}) — click reset to restart]\x1b[0m\r\n`,
+      );
+    }
+  });
+
+  term.focus();
+  return sh;
+}
+
+btnTutorial.addEventListener("click", () => {
+  if (!currentShell) return;
+  term.focus();
+  currentShell.write("flyline run-tutorial\r").catch(() => {});
+});
+
+btnReset.addEventListener("click", async () => {
+  if (!currentVm) return;
+  await spawnShell(currentVm);
+});
+
 async function boot() {
   await term.init();
   term.focus();
-  term.write("\x1b[90mBooting Linux in WebAssembly…\x1b[0m\r\n");
+  term.write("\x1b[90mbooting linux/wasm…\x1b[0m\r\n");
 
   const support = await checkSupport();
   if (!support.ok) {
@@ -113,6 +176,7 @@ async function boot() {
       jit: true,
       memoryMiB: 512,
     });
+    currentVm = vm;
 
     let overlayBytes = await overlayPromise;
     let isGzip =
@@ -147,39 +211,10 @@ async function boot() {
       throw new Error(`Overlay extract failed (${extract.exitCode}): ${extract.stderr}`);
     }
 
-    term.fit();
-    const sh = await vm.spawn("/bin/bash", ["-l"], {
-      cols: term.cols,
-      rows: term.rows,
-      cwd: "/home/user/demo",
-      env: {
-        TERM: "xterm-256color",
-        COLORTERM: "truecolor",
-      },
-    });
-    currentShell = sh;
+    btnTutorial.disabled = false;
+    btnReset.disabled = false;
 
-    // Clear boot message before handing the screen to Bash + Flyline
-    term.write("\x1b[2J\x1b[H");
-
-    sh.output
-      .pipeTo(
-        new WritableStream({
-          write(chunk) {
-            term.write(chunk);
-          },
-        }),
-      )
-      .catch(() => {});
-
-    sh.ended.then((end) => {
-      term.write(
-        `\r\n\x1b[90m[bash exited (${end.type}: ${end.code ?? end.signal ?? 0}) — reload to restart]\x1b[0m\r\n`,
-      );
-    });
-
-    term.focus();
-
+    const sh = await spawnShell(vm);
     window.__flylineDebug = { vm, sh, term };
     console.info("[flyline.sh] unkernel stats:", vm.stats());
   } catch (err) {
