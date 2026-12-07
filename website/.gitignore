@@ -1,0 +1,6 @@
+node_modules/
+dist/
+.wrangler/
+.cache/
+public/assets/
+public/distros/

@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Flyline — Bash line editor</title>
+  </head>
+  <body>
+    <main class="page">
+      <header class="hero">
+        <h1 class="sr-only">Flyline</h1>
+        <pre class="title-ascii" aria-hidden="true"> ███████████ ████             ████   ███
+░░███░░░░░░█░░███            ░░███  ░░░
+ ░███   █ ░  ░███  █████ ████ ░███  ████  ████████    ██████
+ ░███████    ░███ ░░███ ░███  ░███ ░░███ ░░███░░███  ███░░███
+ ░███░░░█    ░███  ░███ ░███  ░███  ░███  ░███ ░███ ░███████
+ ░███  ░     ░███  ░███ ░███  ░███  ░███  ░███ ░███ ░███░░░
+ █████       █████ ░░███████  █████ █████ ████ █████░░██████
+░░░░░       ░░░░░   ░░░░░███ ░░░░░ ░░░░░ ░░░░ ░░░░░  ░░░░░░
+                    ███ ░███
+                   ░░██████
+                    ░░░░░░</pre>
+        <p class="subtitle">
+          A Bash plugin to replace readline for a modern line editing experience:
+          syntax highlighting, agent integration, rich prompts, tooltips, fuzzy
+          history search, and more!
+          <span class="sep">·</span>
+          <a href="https://github.com/HalFrgrd/flyline" target="_blank" rel="noreferrer">github</a>
+        </p>
+      </header>
+
+      <section class="terminal-window" aria-label="Interactive Flyline terminal">
+        <div class="terminal-bar">
+          <div class="terminal-actions">
+            <button id="btn-tutorial" class="text-action" type="button" disabled>run tutorial</button>
+            <span class="sep">/</span>
+            <button id="btn-reset" class="text-action" type="button" disabled>reset</button>
+          </div>
+        </div>
+        <div class="terminal-shell">
+          <div id="terminal" aria-label="Flyline interactive Bash terminal"></div>
+          <div id="unsupported-banner" class="unsupported hidden">
+            <p id="unsupported-reason"></p>
+            <p>Requires WebAssembly JSPI (Chrome/Edge 137+, Firefox 153+, or Safari 27+).</p>
+          </div>
+        </div>
+      </section>
+
+      <section class="install" aria-label="Install Flyline">
+        <p class="install-prompt">To install, run the command in <code>bash</code>:</p>
+
+        <div class="cmd-row">
+          <code id="install-cmd" class="cmd-code"><span class="tok-cmd">source</span> <span class="tok-bracket">&lt;(</span><span class="tok-cmd">curl</span> <span class="tok-flag">-sSfL</span> <a class="tok-url" href="/install" target="_blank" rel="noreferrer">https://flyline.sh/install</a><span class="tok-bracket">)</span></code>
+          <button id="btn-copy-cmd" class="copy-btn" type="button">copy</button>
+        </div>
+
+        <details class="script-details">
+          <summary>
+            <span class="summary-left">
+              <span class="disclosure" aria-hidden="true">▸</span>
+              <span>view / copy install script</span>
+            </span>
+          </summary>
+          <div class="script-panel">
+            <div class="script-toolbar">
+              <span class="script-path">/install</span>
+              <button id="btn-copy-script" class="copy-btn" type="button" disabled>copy script</button>
+            </div>
+            <pre class="script-box"><code id="install-script" class="hljs language-bash">Loading…</code></pre>
+          </div>
+        </details>
+      </section>
+
+      <footer class="footer">
+        Made by <a href="https://halfrigaard.com" target="_blank" rel="noreferrer">Hal Frigaard</a>
+      </footer>
+    </main>
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>

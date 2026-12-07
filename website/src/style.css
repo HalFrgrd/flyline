@@ -1,0 +1,434 @@
+:root {
+  color-scheme: dark;
+  --bg: #080808;
+  --term-surface: #000000;
+  --code-surface: #0e0e0e;
+  --bar-surface: #111111;
+  --text: #ededed;
+  --muted: #737373;
+  --border: #242424;
+  --border-strong: #3d3d3d;
+  --mono:
+    "JetBrains Mono", "Berkeley Mono", "IBM Plex Mono", "Fira Code",
+    ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  min-height: 100%;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--mono);
+  -webkit-font-smoothing: antialiased;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.page {
+  width: 100%;
+  max-width: 860px;
+  margin: 0 auto;
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 2rem;
+  padding: 2.5rem 1.25rem 3.5rem;
+}
+
+.hero {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.9rem;
+}
+
+.title-ascii {
+  margin: 0;
+  font-family: var(--mono);
+  font-size: clamp(6px, 1.45vw, 12.5px);
+  line-height: 1;
+  letter-spacing: 0;
+  color: #f5f5f5;
+  text-align: left;
+  user-select: none;
+  white-space: pre;
+}
+
+.subtitle {
+  margin: 0;
+  max-width: 68ch;
+  font-size: 0.85rem;
+  line-height: 1.55;
+  color: var(--muted);
+  text-align: center;
+}
+
+.subtitle a {
+  color: var(--text);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  text-decoration-color: #404040;
+}
+
+.subtitle a:hover {
+  text-decoration-color: var(--text);
+}
+
+.sep {
+  color: #404040;
+  margin: 0 0.3rem;
+}
+
+/* Terminal window */
+.terminal-window {
+  width: 100%;
+  border: 1px solid var(--border);
+  border-radius: 2px;
+  background: var(--term-surface);
+}
+
+.terminal-bar {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  padding: 0.45rem 0.75rem;
+  background: var(--bar-surface);
+  border-bottom: 1px solid var(--border);
+  font-size: 0.75rem;
+  color: var(--muted);
+}
+
+.terminal-actions {
+  display: flex;
+  align-items: center;
+}
+
+.text-action {
+  appearance: none;
+  background: none;
+  border: none;
+  padding: 0;
+  font: inherit;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.text-action:hover:not(:disabled) {
+  color: var(--text);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.text-action:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.terminal-shell {
+  position: relative;
+  width: 100%;
+  height: min(56vh, 480px);
+  min-height: 340px;
+}
+
+#terminal {
+  width: 100%;
+  height: 100%;
+}
+
+#terminal.wterm {
+  --term-bg: var(--term-surface);
+  --term-fg: #ededed;
+  --term-cursor: #ededed;
+  --term-color-0: #171717;
+  --term-color-1: #f87171;
+  --term-color-2: #4ade80;
+  --term-color-3: #facc15;
+  --term-color-4: #60a5fa;
+  --term-color-5: #e879f9;
+  --term-color-6: #67e8f9;
+  --term-color-7: #ededed;
+  --term-color-8: #525252;
+  --term-color-9: #fca5a5;
+  --term-color-10: #86efac;
+  --term-color-11: #fde047;
+  --term-color-12: #93c5fd;
+  --term-color-13: #f0abfc;
+  --term-color-14: #a5f3fc;
+  --term-color-15: #ffffff;
+  --term-font-family: var(--mono);
+  --term-font-size: 14px;
+  --term-line-height: 1.25;
+  --term-row-height: 18px;
+  border-radius: 0;
+  padding: 12px 14px;
+  box-shadow: none;
+}
+
+.unsupported {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  text-align: center;
+  padding: 2rem;
+  background: rgba(0, 0, 0, 0.94);
+  color: var(--muted);
+  font-size: 0.85rem;
+  z-index: 10;
+}
+
+.unsupported.hidden {
+  display: none;
+}
+
+/* Install section */
+.install {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+}
+
+.install-prompt {
+  margin: 0;
+  font-size: 0.84rem;
+  color: var(--muted);
+}
+
+.install-prompt code {
+  font-family: var(--mono);
+  font-size: 0.92em;
+  color: var(--text);
+  background: #161616;
+  border: 1px solid var(--border);
+  border-radius: 2px;
+  padding: 0.06em 0.35em;
+}
+
+.cmd-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.7rem 0.9rem;
+  background: var(--code-surface);
+  border: 1px solid var(--border);
+  border-radius: 2px;
+}
+
+.cmd-code {
+  font-family: var(--mono);
+  font-size: 0.88rem;
+  overflow-x: auto;
+  white-space: nowrap;
+}
+
+/* Flyline's own dark palette token colors for the one-liner */
+.tok-cmd {
+  color: #4ade80;
+}
+
+.tok-bracket {
+  color: #ffd700;
+}
+
+.tok-flag {
+  color: #a3a3a3;
+}
+
+.tok-url {
+  color: #ededed;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  text-decoration-color: #404040;
+}
+
+.tok-url:hover {
+  text-decoration-color: #ededed;
+}
+
+.copy-btn {
+  appearance: none;
+  flex-shrink: 0;
+  background: transparent;
+  border: 1px solid var(--border);
+  border-radius: 2px;
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 0.76rem;
+  padding: 0.25rem 0.6rem;
+  cursor: pointer;
+}
+
+.copy-btn:hover:not(:disabled) {
+  color: var(--text);
+  border-color: var(--border-strong);
+  background: #161616;
+}
+
+.copy-btn:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+/* Collapsible raw script */
+.script-details {
+  width: 100%;
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+
+.script-details summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  cursor: pointer;
+  list-style: none;
+  user-select: none;
+  padding: 0.25rem 0;
+}
+
+.script-details summary::-webkit-details-marker {
+  display: none;
+}
+
+.summary-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.summary-left:hover {
+  color: var(--text);
+}
+
+.disclosure {
+  display: inline-block;
+  transition: transform 0.12s ease;
+}
+
+.script-details[open] .disclosure {
+  transform: rotate(90deg);
+}
+
+.script-panel {
+  margin-top: 0.5rem;
+  border: 1px solid var(--border);
+  border-radius: 2px;
+  background: var(--code-surface);
+}
+
+.script-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0.4rem 0.75rem;
+  background: var(--bar-surface);
+  border-bottom: 1px solid var(--border);
+  font-size: 0.75rem;
+  color: var(--muted);
+}
+
+.script-box {
+  margin: 0;
+  padding: 0.9rem 1rem;
+  max-height: 320px;
+  overflow: auto;
+  font-family: var(--mono);
+  font-size: 0.78rem;
+  line-height: 1.5;
+  color: var(--text);
+  text-align: left;
+}
+
+/* Bash highlighting mapped to Flyline's terminal palette */
+.hljs {
+  background: transparent;
+  color: #ededed;
+}
+
+.hljs-comment,
+.hljs-meta {
+  color: #737373;
+  font-style: italic;
+}
+
+.hljs-keyword,
+.hljs-selector-tag {
+  color: #facc15;
+  font-weight: 600;
+}
+
+.hljs-built_in {
+  color: #4ade80;
+}
+
+.hljs-string,
+.hljs-regexp,
+.hljs-attr {
+  color: #e879f9;
+}
+
+.hljs-variable,
+.hljs-template-variable {
+  color: #67e8f9;
+}
+
+.hljs-title,
+.hljs-title.function_ {
+  color: #4ade80;
+}
+
+.hljs-number,
+.hljs-literal {
+  color: #facc15;
+}
+
+.hljs-subst {
+  color: #ededed;
+}
+
+.hljs-symbol,
+.hljs-operator {
+  color: #a3a3a3;
+}
+
+.footer {
+  margin-top: 0.5rem;
+  text-align: center;
+  font-size: 0.78rem;
+  color: var(--muted);
+}
+
+.footer a {
+  color: var(--text);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  text-decoration-color: #404040;
+}
+
+.footer a:hover {
+  text-decoration-color: var(--text);
+}

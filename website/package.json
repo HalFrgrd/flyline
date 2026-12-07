@@ -1,0 +1,20 @@
+{
+  "name": "flyline-website",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "prepare-assets": "./scripts/prepare-assets.sh",
+    "dev": "vite",
+    "build": "./scripts/prepare-assets.sh && vite build",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "@wterm/dom": "0.6.1",
+    "highlight.js": "11.12.0",
+    "unkernel": "0.3.0-261202-b033dc7"
+  },
+  "devDependencies": {
+    "vite": "6.4.6"
+  }
+}
