@@ -76,7 +76,6 @@ terminalEl.addEventListener("contextmenu", (e) => {
 
 const term = new WTerm(terminalEl, {
   autoResize: true,
-  renderer: "webgl",
   onData(data) {
     if (currentShell) {
       currentShell.write(data).catch(() => {});
@@ -153,6 +152,9 @@ btnReset.addEventListener("click", async () => {
 
 async function boot() {
   await term.init();
+  // Keep full-block (█) and eighth-block (▁-▇) scrollbar cells on the same DOM grid
+  // so they align cleanly without the WebGL 4096x4096 canvas readback overhead.
+  term.renderer?.setCanvasSuspended(true);
   term.focus();
   term.write("\x1b[90mbooting linux/wasm…\x1b[0m\r\n");
 
