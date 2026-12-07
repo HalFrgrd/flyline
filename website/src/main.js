@@ -7,6 +7,46 @@ import { checkSupport, createKernel } from "unkernel/web";
 const terminalEl = document.getElementById("terminal");
 const unsupportedBanner = document.getElementById("unsupported-banner");
 const unsupportedReason = document.getElementById("unsupported-reason");
+const btnCopyCmd = document.getElementById("btn-copy-cmd");
+const btnCopyScript = document.getElementById("btn-copy-script");
+const installCmdEl = document.getElementById("install-cmd");
+const installScriptEl = document.getElementById("install-script");
+
+let installScriptText = "";
+
+function wireCopyButton(button, getText) {
+  button.addEventListener("click", async () => {
+    const text = getText();
+    if (!text) return;
+    try {
+      await navigator.clipboard.writeText(text);
+      const prev = button.textContent;
+      button.textContent = "Copied!";
+      setTimeout(() => {
+        button.textContent = prev;
+      }, 1500);
+    } catch {
+      button.textContent = "Copy failed";
+    }
+  });
+}
+
+wireCopyButton(btnCopyCmd, () => installCmdEl.textContent.trim());
+wireCopyButton(btnCopyScript, () => installScriptText);
+
+fetch("/install")
+  .then((res) => {
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return res.text();
+  })
+  .then((text) => {
+    installScriptText = text;
+    installScriptEl.textContent = text;
+    btnCopyScript.disabled = false;
+  })
+  .catch(() => {
+    installScriptEl.textContent = "Failed to load /install script.";
+  });
 
 let currentShell = null;
 let resizeTimer = null;
@@ -22,7 +62,6 @@ function schedulePtyResize(cols, rows) {
 
 const term = new WTerm(terminalEl, {
   autoResize: true,
-  renderer: "webgl",
   onData(data) {
     if (currentShell) {
       currentShell.write(data).catch(() => {});
@@ -61,9 +100,17 @@ async function boot() {
       return new Uint8Array(await res.arrayBuffer());
     });
 
+    const isFirefox = /Firefox\//.test(navigator.userAgent);
+    const maxCpus = isFirefox ? 2 : 4;
+    const cpus = window.crossOriginIsolated
+      ? Math.min(maxCpus, Math.max(1, Math.floor((navigator.hardwareConcurrency || 2) / 2)))
+      : 1;
+
     const vm = await createKernel({
       distro: "/distros/alpine.erofs",
       worker: true,
+      cpus,
+      jit: true,
       memoryMiB: 512,
     });
 
@@ -134,6 +181,7 @@ async function boot() {
     term.focus();
 
     window.__flylineDebug = { vm, sh, term };
+    console.info("[flyline.sh] unkernel stats:", vm.stats());
   } catch (err) {
     console.error("Boot failed:", err);
     term.write(`\r\n\x1b[31mError: ${err?.message ?? err}\x1b[0m\r\n`);

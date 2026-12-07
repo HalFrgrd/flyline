@@ -1,9 +1,11 @@
 :root {
   color-scheme: dark;
   --bg: #0b0e14;
+  --surface: #111620;
   --text: #f0f6fc;
   --muted: #8b949e;
   --border: #232c3b;
+  --accent: #38bdf8;
 }
 
 * {
@@ -26,8 +28,8 @@ body {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 1.75rem;
-  padding: 2rem 1.25rem;
+  gap: 1.5rem;
+  padding: 2.25rem 1.25rem;
 }
 
 .title {
@@ -43,8 +45,8 @@ body {
   position: relative;
   width: 100%;
   max-width: 960px;
-  height: min(68vh, 620px);
-  min-height: 400px;
+  height: min(62vh, 560px);
+  min-height: 360px;
 }
 
 #terminal {
@@ -53,7 +55,7 @@ body {
 }
 
 #terminal.wterm {
-  --term-bg: #111620;
+  --term-bg: var(--surface);
   --term-fg: #e6edf3;
   --term-cursor: #38bdf8;
   --term-color-0: #151a23;
@@ -103,4 +105,121 @@ body {
 
 .unsupported.hidden {
   display: none;
+}
+
+.install {
+  width: 100%;
+  max-width: 960px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.install-bar {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.65rem 0.9rem;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+
+.install-bar code {
+  font-family:
+    "JetBrains Mono", "Fira Code", "Cascadia Code", ui-monospace, SFMono-Regular,
+    Menlo, Monaco, Consolas, monospace;
+  font-size: 0.9rem;
+  color: var(--text);
+  overflow-x: auto;
+  white-space: nowrap;
+}
+
+.copy-btn {
+  appearance: none;
+  flex-shrink: 0;
+  border: 1px solid var(--border);
+  background: #1a2232;
+  color: var(--text);
+  font-size: 0.8rem;
+  font-weight: 600;
+  padding: 0.35rem 0.75rem;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: background 0.12s ease, border-color 0.12s ease;
+}
+
+.copy-btn:hover:not(:disabled) {
+  background: #243047;
+  border-color: #3b4a64;
+}
+
+.copy-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.script-details {
+  width: 100%;
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+
+.script-details summary {
+  cursor: pointer;
+  text-align: center;
+  user-select: none;
+  list-style: none;
+  padding: 0.2rem 0;
+}
+
+.script-details summary::-webkit-details-marker {
+  display: none;
+}
+
+.script-details summary:hover {
+  color: var(--text);
+}
+
+.script-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 0.6rem;
+  padding: 0.45rem 0.75rem;
+  background: #151c28;
+  border: 1px solid var(--border);
+  border-bottom: none;
+  border-radius: 10px 10px 0 0;
+}
+
+.raw-link {
+  color: var(--accent);
+  text-decoration: none;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.8rem;
+}
+
+.raw-link:hover {
+  text-decoration: underline;
+}
+
+.script-box {
+  margin: 0;
+  padding: 0.85rem 1rem;
+  max-height: 320px;
+  overflow: auto;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 0 0 10px 10px;
+  font-family:
+    "JetBrains Mono", "Fira Code", "Cascadia Code", ui-monospace, SFMono-Regular,
+    Menlo, Monaco, Consolas, monospace;
+  font-size: 0.78rem;
+  line-height: 1.45;
+  color: #cbd5e1;
+  text-align: left;
 }

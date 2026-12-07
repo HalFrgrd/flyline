@@ -99,17 +99,13 @@ export COLORTERM="${COLORTERM:-truecolor}"
 export HISTSIZE=1000
 export HISTFILESIZE=2000
 
-# Load bash-completion if available
-if [ -f /usr/share/bash-completion/bash_completion ]; then
-  source /usr/share/bash-completion/bash_completion
-fi
-
 # Clean colorful prompt
 export PS1='\[\e[1;36m\]\u@flyline.sh\[\e[0m\]:\[\e[1;34m\]\w\[\e[0m\]\$ '
 
-# Load Flyline!
+# Load Flyline with browser-friendly frame rate (avoids 24fps FP animation overhead in Wasm CPU emulation)
 if [ -f /usr/lib/bash/libflyline.so ]; then
   enable -f /usr/lib/bash/libflyline.so flyline
+  flyline --set-frame-rate 2 --show-animations false
 fi
 EOF
 
