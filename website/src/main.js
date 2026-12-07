@@ -67,6 +67,13 @@ function schedulePtyResize(cols, rows) {
   }, 50);
 }
 
+terminalEl.addEventListener("contextmenu", (e) => {
+  // Let Shift+Right-Click open the native browser context menu if needed
+  if (!e.shiftKey) {
+    e.preventDefault();
+  }
+});
+
 const term = new WTerm(terminalEl, {
   autoResize: true,
   onData(data) {
@@ -156,7 +163,7 @@ async function boot() {
   }
 
   try {
-    const overlayPromise = fetch("/assets/flyline-overlay.tar.gz").then(async (res) => {
+    const overlayPromise = fetch("/distros/flyline-overlay.tar.gz").then(async (res) => {
       if (!res.ok) {
         throw new Error(`Failed to fetch flyline overlay (${res.status})`);
       }

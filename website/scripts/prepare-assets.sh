@@ -7,32 +7,59 @@ WORK_DIR="$(mktemp -d)"
 trap 'rm -rf "$WORK_DIR"' EXIT
 
 ALPINE_MIRROR="https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64"
-UNKERNEL_TAG="v0.3.0-261202-b033dc7"
-FLYLINE_TAG="v1.11.0"
+if [ -z "${UNKERNEL_TAG:-}" ] && [ -f "$WEBSITE_DIR/node_modules/unkernel/package.json" ]; then
+  UNKERNEL_TAG="v$(node -p "require('$WEBSITE_DIR/node_modules/unkernel/package.json').version")"
+else
+  UNKERNEL_TAG="${UNKERNEL_TAG:-v0.3.0-261202-b033dc7}"
+fi
+FLYLINE_TAG="${FLYLINE_TAG:-v1.11.0}"
 
-mkdir -p "$WEBSITE_DIR/public/distros" "$WEBSITE_DIR/public/assets" "$WEBSITE_DIR/.cache" "$WORK_DIR/rootfs"
+mkdir -p "$WEBSITE_DIR/public/distros" "$WEBSITE_DIR/.cache/apks" "$WORK_DIR/rootfs"
 
-# 1. Fetch official unkernel Alpine EROFS image if not already present
-if [ ! -f "$WEBSITE_DIR/public/distros/alpine.erofs" ]; then
+# 1. Fetch official unkernel Alpine EROFS image matching installed unkernel version
+ALPINE_CACHE="$WEBSITE_DIR/.cache/alpine-${UNKERNEL_TAG}.erofs"
+if [ ! -f "$ALPINE_CACHE" ]; then
   echo "Downloading unkernel alpine.erofs ($UNKERNEL_TAG)..."
-  curl -sSfL -o "$WEBSITE_DIR/public/distros/alpine.erofs" \
+  curl -sSfL -o "$ALPINE_CACHE" \
     "https://github.com/pithings/unkernel/releases/download/${UNKERNEL_TAG}/alpine.erofs"
 fi
+cp "$ALPINE_CACHE" "$WEBSITE_DIR/public/distros/alpine.erofs"
 
-# 2. Fetch flyline aarch64-unknown-linux-musl release if not already present
-if [ ! -f "$WEBSITE_DIR/.cache/libflyline.so" ]; then
+# 2. Fetch flyline aarch64-unknown-linux-musl release
+FLYLINE_CACHE="$WEBSITE_DIR/.cache/libflyline-${FLYLINE_TAG}.so"
+if [ ! -f "$FLYLINE_CACHE" ]; then
   echo "Downloading libflyline.so ($FLYLINE_TAG aarch64-unknown-linux-musl)..."
   curl -sSfL -o "$WORK_DIR/libflyline.tar.gz" \
     "https://github.com/HalFrgrd/flyline/releases/download/${FLYLINE_TAG}/libflyline-${FLYLINE_TAG}-aarch64-unknown-linux-musl.tar.gz"
   tar -xzf "$WORK_DIR/libflyline.tar.gz" -C "$WORK_DIR"
-  cp "$WORK_DIR"/libflyline.so* "$WEBSITE_DIR/.cache/libflyline.so"
+  cp "$WORK_DIR"/libflyline.so* "$FLYLINE_CACHE"
 fi
 
 # 3. Resolve & download minimal Alpine 3.24 aarch64 packages for GNU Bash + libflyline deps
 echo "Resolving Alpine 3.24 aarch64 packages..."
 curl -sSfL "$ALPINE_MIRROR/APKINDEX.tar.gz" | tar -xzO APKINDEX > "$WORK_DIR/APKINDEX"
 
-PKGS=(bash readline libncursesw ncurses-terminfo-base libgcc bash-completion)
+PKGS=(
+  bash
+  readline
+  libncursesw
+  ncurses-terminfo-base
+  libgcc
+  bash-completion
+  pcre2
+  grep
+  findutils
+  sed
+  acl-libs
+  libattr
+  skalibs-libs
+  utmps-libs
+  coreutils-env
+  coreutils-fmt
+  coreutils-sha512sum
+  coreutils
+  tar
+)
 for pkg in "${PKGS[@]}"; do
   ver=$(awk -v target="$pkg" 'BEGIN{RS="\n\n"; FS="\n"} {p=""; v=""; for(i=1;i<=NF;i++){if($i~/^P:/) p=substr($i,3); if($i~/^V:/) v=substr($i,3)} if(p==target){print v; exit}}' "$WORK_DIR/APKINDEX")
   if [ -z "$ver" ]; then
@@ -40,10 +67,13 @@ for pkg in "${PKGS[@]}"; do
     exit 1
   fi
   apk_file="${pkg}-${ver}.apk"
-  echo "  Fetching $apk_file..."
-  curl -sSfL -o "$WORK_DIR/$apk_file" "$ALPINE_MIRROR/$apk_file"
-  tar -xzf "$WORK_DIR/$apk_file" -C "$WORK_DIR/rootfs" --warning=no-unknown-keyword 2>/dev/null || \
-    tar -xzf "$WORK_DIR/$apk_file" -C "$WORK_DIR/rootfs"
+  apk_cache="$WEBSITE_DIR/.cache/apks/$apk_file"
+  if [ ! -f "$apk_cache" ]; then
+    echo "  Fetching $apk_file..."
+    curl -sSfL -o "$apk_cache" "$ALPINE_MIRROR/$apk_file"
+  fi
+  tar -xzf "$apk_cache" -C "$WORK_DIR/rootfs" --warning=no-unknown-keyword 2>/dev/null || \
+    tar -xzf "$apk_cache" -C "$WORK_DIR/rootfs"
 done
 
 # Remove APK metadata files from rootfs overlay
@@ -52,7 +82,7 @@ rm -f "$WORK_DIR/rootfs"/.PKGINFO "$WORK_DIR/rootfs"/.SIGN.* "$WORK_DIR/rootfs"/
 
 # 4. Install libflyline.so into /usr/lib/bash/
 mkdir -p "$WORK_DIR/rootfs/usr/lib/bash"
-cp "$WEBSITE_DIR/.cache/libflyline.so" "$WORK_DIR/rootfs/usr/lib/bash/libflyline.so"
+cp "$FLYLINE_CACHE" "$WORK_DIR/rootfs/usr/lib/bash/libflyline.so"
 chmod 755 "$WORK_DIR/rootfs/usr/lib/bash/libflyline.so"
 
 # 5. Seed /home/user demo environment
@@ -99,6 +129,11 @@ export COLORTERM="${COLORTERM:-truecolor}"
 export HISTSIZE=1000
 export HISTFILESIZE=2000
 
+# Load bash-completion (v2 lazy-loads command completions on Tab)
+if [ -f /usr/share/bash-completion/bash_completion ]; then
+  source /usr/share/bash-completion/bash_completion
+fi
+
 # Clean colorful prompt
 export PS1='\[\e[1;36m\]\u@flyline.sh\[\e[0m\]:\[\e[1;34m\]\w\[\e[0m\]\$ '
 
@@ -110,7 +145,7 @@ fi
 
 # Brief welcome line so the terminal isn't blank on load
 if [[ $- == *i* ]]; then
-  printf '\033[90mflyline in bash %s — try \033[0mflyline run-tutorial\033[90m, \033[0mCtrl+R\033[90m, or \033[0mflyline <Tab>\033[0m\n\n' "${BASH_VERSION%%(*}"
+  printf '\033[90mTry \033[0mflyline run-tutorial\033[90m, \033[0mCtrl+R\033[90m, \033[0mgrep --\033[90m, or \033[0mflyline <Tab>\033[0m\n\n'
 fi
 EOF
 
@@ -118,11 +153,13 @@ cat > "$WORK_DIR/rootfs/home/user/.bash_profile" << 'EOF'
 [ -f ~/.bashrc ] && source ~/.bashrc
 EOF
 
-# Pack overlay tarball
+# Pack overlay tarball into /distros/ (non-immutable cache TTL on Cloudflare)
 echo "Packing flyline-overlay.tar.gz..."
-tar -czf "$WEBSITE_DIR/public/assets/flyline-overlay.tar.gz" -C "$WORK_DIR/rootfs" .
-ls -lh "$WEBSITE_DIR/public/assets/flyline-overlay.tar.gz"
+tar -czf "$WEBSITE_DIR/public/distros/flyline-overlay.tar.gz" -C "$WORK_DIR/rootfs" .
+ls -lh "$WEBSITE_DIR/public/distros/flyline-overlay.tar.gz"
 
-# Sanity-check that Alpine's bash exports dynamic symbols for loadable builtins
-echo "Verifying dynamic symbol exports in Alpine aarch64 bash:"
-readelf --dyn-syms "$WORK_DIR/rootfs/bin/bash" | grep -E "rl_line_buffer|stream_list" | head -n 5
+# Optional sanity-check that Alpine's bash exports dynamic symbols for loadable builtins
+if command -v readelf >/dev/null 2>&1; then
+  echo "Verifying dynamic symbol exports in Alpine aarch64 bash:"
+  readelf --dyn-syms "$WORK_DIR/rootfs/bin/bash" | grep -E "rl_line_buffer|stream_list" | head -n 5
+fi
