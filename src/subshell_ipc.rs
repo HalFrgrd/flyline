@@ -231,6 +231,14 @@ pub struct SubshellHandle<T> {
 
 impl<T> Drop for SubshellHandle<T> {
     fn drop(&mut self) {
+        // The child calls `setsid()`, so it leads its own process group whose
+        // id equals its pid. Kill the whole group, not just the child: bash
+        // completion functions run inside the subshell can spawn their own
+        // processes (e.g. a `command_not_found_handle` that waits forever),
+        // and killing only the subshell would orphan them and leave them
+        // spinning (see issue #1086). If the child has not reached `setsid()`
+        // yet, `killpg` fails harmlessly and the direct `kill` below covers it.
+        let _ = nix::sys::signal::killpg(self.pid, nix::sys::signal::Signal::SIGKILL);
         let _ = nix::sys::signal::kill(self.pid, nix::sys::signal::Signal::SIGKILL);
         let _ = nix::sys::wait::waitpid(self.pid, None);
         close_fd(self.receiver.payload_fd());
@@ -358,4 +366,73 @@ where
 pub fn close_fd(fd: RawFd) {
     log::trace!("SubshellIPC: closing fd {}", fd);
     let _ = nix::unistd::close(fd);
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::*;
+
+    /// Returns true if `pid` is gone or is a zombie awaiting reaping.
+    fn process_is_dead(pid: u32) -> bool {
+        match std::fs::read_to_string(format!("/proc/{pid}/stat")) {
+            Err(_) => true,
+            // Field 3 (after the parenthesised comm) is the state.
+            Ok(stat) => stat
+                .rsplit_once(')')
+                .and_then(|(_, rest)| rest.split_whitespace().next())
+                .is_some_and(|state| state == "Z" || state == "X"),
+        }
+    }
+
+    /// Regression test for #1086: dropping a `SubshellHandle` must also kill
+    /// processes the subshell spawned (e.g. a hung `command_not_found_handle`
+    /// started by a bash completion function), not only the subshell itself.
+    #[test]
+    fn drop_kills_subshell_descendants() {
+        let pid_file = std::env::temp_dir().join(format!(
+            "flyline-subshell-ipc-test-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let _ = std::fs::remove_file(&pid_file);
+        let pid_file_child = pid_file.clone();
+
+        let handle = spawn_subshell::<u32, _>(move || {
+            let grandchild = std::process::Command::new("sleep").arg("60").spawn().ok()?;
+            let _ = std::fs::write(&pid_file_child, grandchild.id().to_string());
+            // Simulate a completion function that never returns.
+            loop {
+                std::thread::sleep(std::time::Duration::from_secs(60));
+            }
+        })
+        .expect("spawn_subshell failed");
+
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let grandchild_pid: u32 = loop {
+            if let Some(pid) = std::fs::read_to_string(&pid_file)
+                .ok()
+                .and_then(|s| s.trim().parse().ok())
+            {
+                break pid;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "grandchild pid was never written"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        };
+        let _ = std::fs::remove_file(&pid_file);
+        assert!(!process_is_dead(grandchild_pid));
+
+        drop(handle);
+
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while !process_is_dead(grandchild_pid) {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "grandchild {grandchild_pid} survived SubshellHandle drop"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    }
 }
