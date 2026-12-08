@@ -3,23 +3,34 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <title>Flyline — Bash line editor</title>
   </head>
   <body>
     <main class="page">
       <header class="hero">
         <h1 class="sr-only">Flyline</h1>
-        <pre class="title-ascii" aria-hidden="true"> ███████████ ████             ████   ███
-░░███░░░░░░█░░███            ░░███  ░░░
- ░███   █ ░  ░███  █████ ████ ░███  ████  ████████    ██████
- ░███████    ░███ ░░███ ░███  ░███ ░░███ ░░███░░███  ███░░███
- ░███░░░█    ░███  ░███ ░███  ░███  ░███  ░███ ░███ ░███████
- ░███  ░     ░███  ░███ ░███  ░███  ░███  ░███ ░███ ░███░░░
- █████       █████ ░░███████  █████ █████ ████ █████░░██████
-░░░░░       ░░░░░   ░░░░░███ ░░░░░ ░░░░░ ░░░░ ░░░░░  ░░░░░░
-                    ███ ░███
-                   ░░██████
-                    ░░░░░░</pre>
+        <svg
+          class="title-logo"
+          viewBox="0 0 610 220"
+          shape-rendering="crispEdges"
+          aria-hidden="true"
+        >
+          <defs>
+            <pattern id="flyline-shade" width="4" height="4" patternUnits="userSpaceOnUse">
+              <rect width="2" height="2" fill="#8c8c8c" />
+              <rect x="2" y="2" width="2" height="2" fill="#595959" />
+            </pattern>
+          </defs>
+          <path
+            fill="url(#flyline-shade)"
+            d="M0 20h20v20h-20ZM50 20h60v20h-60ZM120 20h20v20h-20ZM290 20h20v20h-20ZM360 20h30v20h-30ZM10 40h10v20h-10ZM100 40h10v20h-10ZM130 40h10v20h-10ZM300 40h10v20h-10ZM10 60h10v20h-10ZM130 60h10v20h-10ZM180 60h20v20h-20ZM240 60h10v20h-10ZM300 60h10v20h-10ZM350 60h20v20h-20ZM410 60h20v20h-20ZM460 60h20v20h-20ZM560 60h20v20h-20ZM10 80h10v20h-10ZM50 80h30v20h-30ZM130 80h10v20h-10ZM190 80h10v20h-10ZM240 80h10v20h-10ZM300 80h10v20h-10ZM360 80h10v20h-10ZM420 80h10v20h-10ZM470 80h10v20h-10ZM520 80h10v20h-10ZM10 100h10v20h-10ZM70 100h10v20h-10ZM130 100h10v20h-10ZM190 100h10v20h-10ZM240 100h10v20h-10ZM300 100h10v20h-10ZM360 100h10v20h-10ZM420 100h10v20h-10ZM470 100h10v20h-10ZM520 100h10v20h-10ZM560 100h30v20h-30ZM190 120h20v20h-20ZM520 120h20v20h-20ZM0 140h50v20h-50ZM120 140h50v20h-50ZM200 140h50v20h-50ZM290 140h50v20h-50ZM350 140h50v20h-50ZM410 140h40v20h-40ZM460 140h50v20h-50ZM530 140h60v20h-60ZM240 160h10v20h-10ZM190 180h20v20h-20ZM200 200h60v20h-60Z"
+          />
+          <path
+            fill="#f5f5f5"
+            d="M10 0h110v20h-110ZM130 0h40v20h-40ZM300 0h40v20h-40ZM370 0h30v20h-30ZM20 20h30v20h-30ZM110 20h10v20h-10ZM140 20h30v20h-30ZM310 20h30v20h-30ZM20 40h30v20h-30ZM80 40h10v20h-10ZM140 40h30v20h-30ZM190 40h50v20h-50ZM250 40h40v20h-40ZM310 40h30v20h-30ZM360 40h40v20h-40ZM420 40h80v20h-80ZM540 40h60v20h-60ZM20 60h70v20h-70ZM140 60h30v20h-30ZM200 60h30v20h-30ZM250 60h30v20h-30ZM310 60h30v20h-30ZM370 60h30v20h-30ZM430 60h30v20h-30ZM480 60h30v20h-30ZM530 60h30v20h-30ZM580 60h30v20h-30ZM20 80h30v20h-30ZM80 80h10v20h-10ZM140 80h30v20h-30ZM200 80h30v20h-30ZM250 80h30v20h-30ZM310 80h30v20h-30ZM370 80h30v20h-30ZM430 80h30v20h-30ZM480 80h30v20h-30ZM530 80h70v20h-70ZM20 100h30v20h-30ZM140 100h30v20h-30ZM200 100h30v20h-30ZM250 100h30v20h-30ZM310 100h30v20h-30ZM370 100h30v20h-30ZM430 100h30v20h-30ZM480 100h30v20h-30ZM530 100h30v20h-30ZM10 120h50v20h-50ZM130 120h50v20h-50ZM210 120h70v20h-70ZM300 120h50v20h-50ZM360 120h50v20h-50ZM420 120h40v20h-40ZM470 120h50v20h-50ZM540 120h60v20h-60ZM250 140h30v20h-30ZM200 160h30v20h-30ZM250 160h30v20h-30ZM210 180h60v20h-60Z"
+          />
+        </svg>
         <p class="subtitle">
           A Bash plugin to replace readline for a modern line editing experience:
           syntax highlighting, agent integration, rich prompts, tooltips, fuzzy

@@ -3,11 +3,11 @@
   --bg: #080808;
   --term-surface: #000000;
   --code-surface: #0e0e0e;
-  --bar-surface: #111111;
-  --text: #ededed;
-  --muted: #737373;
-  --border: #242424;
-  --border-strong: #3d3d3d;
+  --bar-surface: #121212;
+  --text: #f5f5f5;
+  --muted: #b0b0b0;
+  --border: #2f2f2f;
+  --border-strong: #5c5c5c;
   --mono:
     "JetBrains Mono", "Berkeley Mono", "IBM Plex Mono", "Fira Code",
     ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
@@ -25,7 +25,6 @@ body {
   background: var(--bg);
   color: var(--text);
   font-family: var(--mono);
-  -webkit-font-smoothing: antialiased;
 }
 
 .sr-only {
@@ -42,14 +41,14 @@ body {
 
 .page {
   width: 100%;
-  max-width: 860px;
+  max-width: 960px;
   margin: 0 auto;
   min-height: 100vh;
   display: flex;
   flex-direction: column;
   justify-content: center;
   gap: 2rem;
-  padding: 2.5rem 1.25rem 3.5rem;
+  padding: 2.25rem 1.25rem 3.25rem;
 }
 
 .hero {
@@ -59,16 +58,11 @@ body {
   gap: 0.9rem;
 }
 
-.title-ascii {
-  margin: 0;
-  font-family: var(--mono);
-  font-size: clamp(6px, 1.45vw, 12.5px);
-  line-height: 1;
-  letter-spacing: 0;
-  color: #f5f5f5;
-  text-align: left;
+.title-logo {
+  display: block;
+  width: min(100%, 440px);
+  height: auto;
   user-select: none;
-  white-space: pre;
 }
 
 .subtitle {
@@ -84,7 +78,7 @@ body {
   color: var(--text);
   text-decoration: underline;
   text-underline-offset: 3px;
-  text-decoration-color: #404040;
+  text-decoration-color: #6e6e6e;
 }
 
 .subtitle a:hover {
@@ -92,7 +86,7 @@ body {
 }
 
 .sep {
-  color: #404040;
+  color: #6e6e6e;
   margin: 0 0.3rem;
 }
 
@@ -144,8 +138,8 @@ body {
 .terminal-shell {
   position: relative;
   width: 100%;
-  height: min(56vh, 480px);
-  min-height: 340px;
+  height: min(64vh, 550px);
+  min-height: 380px;
 }
 
 #terminal {
@@ -155,26 +149,26 @@ body {
 
 #terminal.wterm {
   --term-bg: var(--term-surface);
-  --term-fg: #ededed;
-  --term-cursor: #ededed;
+  --term-fg: #f5f5f5;
+  --term-cursor: #ffffff;
   --term-color-0: #171717;
-  --term-color-1: #f87171;
-  --term-color-2: #4ade80;
-  --term-color-3: #facc15;
-  --term-color-4: #60a5fa;
-  --term-color-5: #e879f9;
-  --term-color-6: #67e8f9;
-  --term-color-7: #ededed;
-  --term-color-8: #525252;
-  --term-color-9: #fca5a5;
+  --term-color-1: #ff7b7b;
+  --term-color-2: #56e88e;
+  --term-color-3: #fde047;
+  --term-color-4: #70b8ff;
+  --term-color-5: #f08cff;
+  --term-color-6: #7aefff;
+  --term-color-7: #f5f5f5;
+  --term-color-8: #969696;
+  --term-color-9: #ffa8a8;
   --term-color-10: #86efac;
-  --term-color-11: #fde047;
-  --term-color-12: #93c5fd;
-  --term-color-13: #f0abfc;
-  --term-color-14: #a5f3fc;
+  --term-color-11: #fef08a;
+  --term-color-12: #a5d2ff;
+  --term-color-13: #f5b8ff;
+  --term-color-14: #b2f5ff;
   --term-color-15: #ffffff;
   --term-font-family: var(--mono);
-  --term-font-size: 14px;
+  --term-font-size: 13px;
   --term-line-height: 1.15;
   border-radius: 0;
   padding: 12px 14px;
@@ -249,7 +243,7 @@ body {
 
 /* Flyline's own dark palette token colors for the one-liner */
 .tok-cmd {
-  color: #4ade80;
+  color: #56e88e;
 }
 
 .tok-bracket {
@@ -257,27 +251,27 @@ body {
 }
 
 .tok-flag {
-  color: #a3a3a3;
+  color: #d4d4d4;
 }
 
 .tok-url {
-  color: #ededed;
+  color: #ffffff;
   text-decoration: underline;
   text-underline-offset: 3px;
-  text-decoration-color: #404040;
+  text-decoration-color: #737373;
 }
 
 .tok-url:hover {
-  text-decoration-color: #ededed;
+  text-decoration-color: #ffffff;
 }
 
 .copy-btn {
   appearance: none;
   flex-shrink: 0;
   background: transparent;
-  border: 1px solid var(--border);
+  border: 1px solid #3d3d3d;
   border-radius: 2px;
-  color: var(--muted);
+  color: #d4d4d4;
   font-family: var(--mono);
   font-size: 0.76rem;
   padding: 0.25rem 0.6rem;
@@ -369,53 +363,53 @@ body {
 /* Bash highlighting mapped to Flyline's terminal palette */
 .hljs {
   background: transparent;
-  color: #ededed;
+  color: #f5f5f5;
 }
 
 .hljs-comment,
 .hljs-meta {
-  color: #737373;
+  color: #9a9a9a;
   font-style: italic;
 }
 
 .hljs-keyword,
 .hljs-selector-tag {
-  color: #facc15;
+  color: #fde047;
   font-weight: 600;
 }
 
 .hljs-built_in {
-  color: #4ade80;
+  color: #56e88e;
 }
 
 .hljs-string,
 .hljs-regexp,
 .hljs-attr {
-  color: #e879f9;
+  color: #f08cff;
 }
 
 .hljs-variable,
 .hljs-template-variable {
-  color: #67e8f9;
+  color: #7aefff;
 }
 
 .hljs-title,
 .hljs-title.function_ {
-  color: #4ade80;
+  color: #56e88e;
 }
 
 .hljs-number,
 .hljs-literal {
-  color: #facc15;
+  color: #fde047;
 }
 
 .hljs-subst {
-  color: #ededed;
+  color: #f5f5f5;
 }
 
 .hljs-symbol,
 .hljs-operator {
-  color: #a3a3a3;
+  color: #d4d4d4;
 }
 
 .footer {
@@ -429,7 +423,7 @@ body {
   color: var(--text);
   text-decoration: underline;
   text-underline-offset: 3px;
-  text-decoration-color: #404040;
+  text-decoration-color: #6e6e6e;
 }
 
 .footer a:hover {
