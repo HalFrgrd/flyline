@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Flyline installer
-# Usage: source <(curl -sSfL https://github.com/HalFrgrd/flyline/releases/latest/download/install.sh)
-#   or:  curl -sSfL https://github.com/HalFrgrd/flyline/releases/latest/download/install.sh | sh
+# Usage: source <(curl -sSfL https://flyline.sh/install)
+#   or:  curl -sSfL https://flyline.sh/install | sh
 #
 # NOTE FOR MAINTAINERS:
 # Both `source <(curl ...)` and traditional `curl ... | sh` (or `curl ... | bash`) MUST work

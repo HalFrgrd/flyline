@@ -5,3 +5,4 @@ dist/
 .cache/
 public/assets/
 public/distros/
+!public/favicon.svg

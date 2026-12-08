@@ -139,10 +139,9 @@ export PS1='\[\e[1;36m\]\u@flyline.sh\[\e[0m\]:\[\e[1;34m\]\w\[\e[0m\]\$ '
 
 alias ll='ls -la'
 
-# Load Flyline with browser-friendly frame rate
 if [ -f /usr/lib/bash/libflyline.so ]; then
   enable -f /usr/lib/bash/libflyline.so flyline
-  flyline --set-frame-rate 8
+  flyline --set-frame-rate 24
 fi
 
 # Brief welcome line so the terminal isn't blank on load

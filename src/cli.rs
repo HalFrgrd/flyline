@@ -1863,10 +1863,9 @@ pub(crate) fn call(words: *const bash_symbols::WordList) -> c_int {
                 }
                 Some(Commands::Upgrade) => {
                     println!("Flyline is a purely offline piece of software. Please run:");
-                    println!(
-                        "source <(curl -sSfL https://github.com/HalFrgrd/flyline/releases/latest/download/install.sh)"
-                    );
-                    settings.initial_buffer = Some("source <(curl -sSfL https://github.com/HalFrgrd/flyline/releases/latest/download/install.sh)".to_string());
+                    println!("source <(curl -sSfL https://flyline.sh/install)");
+                    settings.initial_buffer =
+                        Some("source <(curl -sSfL https://flyline.sh/install)".to_string());
                 }
                 Some(Commands::Settings { all }) => {
                     show_settings(&*settings, all);
