@@ -2129,6 +2129,8 @@ impl<'a> App<'a> {
         match std::process::Command::new(prog)
             .args(args)
             .arg(&final_arg)
+            // A shared terminal would let the agent read keystrokes meant for the shell.
+            .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped())
             .spawn()
