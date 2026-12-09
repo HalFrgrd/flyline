@@ -1,6 +1,8 @@
 pub(crate) mod actions;
 pub(crate) mod auto_close;
 pub(crate) mod formatted_buffer;
+mod path_highlight;
+mod path_lookup;
 mod ui;
 use crate::subshell_ipc::{self, IpcStatus, SubshellHandle};
 use nix::sys::wait::{WaitPidFlag, WaitStatus, waitpid};
@@ -552,6 +554,7 @@ impl<'a> App<'a> {
             fuzzy_history_session_filter_active: false,
         };
 
+        path_highlight::clear_cache();
         app.on_possible_buffer_change();
         app
     }
@@ -838,6 +841,10 @@ impl<'a> App<'a> {
                 redraw = true;
             }
             if self.poll_git_warming() {
+                redraw = true;
+            }
+            if crate::settings().highlight_paths && path_highlight::poll_lookups() {
+                self.refresh_formatted_buffer();
                 redraw = true;
             }
 
@@ -2540,6 +2547,10 @@ impl<'a> App<'a> {
             })
         })();
 
+        self.refresh_formatted_buffer();
+    }
+
+    fn refresh_formatted_buffer(&mut self) {
         self.formatted_buffer_cache = if matches!(
             self.content_mode,
             ContentMode::FuzzyHistorySearch(FuzzyHistorySource::AgentPrompts)
@@ -2556,7 +2567,7 @@ impl<'a> App<'a> {
                 crate::settings().enable_easter_eggs,
             )
         } else {
-            format_buffer(
+            let mut formatted = format_buffer(
                 &self.dparser_tokens_cache,
                 self.buffer.cursor_byte_pos(),
                 self.buffer.selection_byte(),
@@ -2564,7 +2575,14 @@ impl<'a> App<'a> {
                 self.mode.is_running(),
                 &crate::settings().colour_palette,
                 crate::settings().enable_easter_eggs,
-            )
+            );
+            if crate::settings().highlight_paths {
+                formatted.highlight_paths(
+                    &self.dparser_tokens_cache,
+                    &crate::settings().colour_palette,
+                );
+            }
+            formatted
         };
 
         let cursor_byte_pos = self.buffer.cursor_byte_pos();

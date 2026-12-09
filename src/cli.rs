@@ -427,7 +427,14 @@ enum Commands {
     ///   double-quoted-text, secondary-text, inline-suggestion, tutorial-hint,
     ///   matching-char, opening-and-closing-pair, normal-text, comment,
     ///   env-var, markdown-heading1, markdown-heading2, markdown-heading3,
-    ///   markdown-code, key-sequence-style, selected-text, bash-reserved
+    ///   markdown-code, key-sequence-style, selected-text, bash-reserved,
+    ///   path-file, path-directory, path-sticky-directory, path-symlink,
+    ///   path-broken-symlink, path-executable, path-setuid, path-setgid,
+    ///   path-fifo, path-socket, path-char-device, path-block-device, path-url
+    ///
+    /// The path-* styles override the colours taken from $LS_COLORS (or the
+    /// built-in underlined defaults) for words that name existing paths. Use
+    /// `path-file=ls-colors` to go back to LS_COLORS.
     ///
     /// Examples:
     ///   flyline set-style --default-theme dark
@@ -436,6 +443,8 @@ enum Commands {
     ///   flyline set-style --default-theme light matching-char="bold blue"
     ///   flyline set-style recognised-command="green" unrecognised-command="bold red"
     ///   flyline set-style secondary-text="dim" tutorial-hint="bold italic"
+    ///   flyline set-style path-directory="bold magenta"
+    ///   flyline set-style path-directory=ls-colors
     #[command(
         name = "set-style",
         verbatim_doc_comment,
@@ -575,6 +584,7 @@ enum Commands {
     /// Examples:
     ///   flyline editor --auto-close-chars false
     ///   flyline editor --show-inline-history false
+    ///   flyline editor --highlight-paths false
     ///   flyline editor --select-with-mouse false
     ///   flyline editor --auto-close-chars true --select-with-mouse true
     #[command(name = "editor", verbatim_doc_comment, arg_required_else_help = true)]
@@ -585,6 +595,10 @@ enum Commands {
         /// Show inline history suggestions.
         #[arg(long = "show-inline-history", default_missing_value = "true", num_args = 0..=1)]
         show_inline_history: Option<bool>,
+        /// Highlight words that name existing files, directories, symlinks and
+        /// broken symlinks as you type (colours come from $LS_COLORS). Default is `true`.
+        #[arg(long = "highlight-paths", default_missing_value = "true", num_args = 0..=1)]
+        highlight_paths: Option<bool>,
         /// Show metadata (index and timestamp) for inline history suggestions.
         #[arg(long = "show-inline-history-metadata", default_missing_value = "true", num_args = 0..=1)]
         show_inline_history_metadata: Option<bool>,
@@ -1364,6 +1378,16 @@ pub(crate) fn call(words: *const bash_symbols::WordList) -> c_int {
                                 );
                             }
                         };
+                        if style_str.eq_ignore_ascii_case("ls-colors") {
+                            if settings.colour_palette.clear_path_override(kind) {
+                                log::info!("{} style reset to LS_COLORS", name);
+                                continue;
+                            }
+                            return_usage_error!(
+                                "flyline set-style: 'ls-colors' is only valid for the path-* styles, not {:?}",
+                                name
+                            );
+                        }
                         match palette::parse_str_to_style(style_str) {
                             Ok(style) => {
                                 settings.colour_palette.set(kind, style);
@@ -1546,6 +1570,7 @@ pub(crate) fn call(words: *const bash_symbols::WordList) -> c_int {
                 Some(Commands::Editor {
                     auto_close_chars,
                     show_inline_history,
+                    highlight_paths,
                     show_inline_history_metadata,
                     inline_history_prefer,
                     inline_history_prefer_window,
@@ -1558,6 +1583,10 @@ pub(crate) fn call(words: *const bash_symbols::WordList) -> c_int {
                     if let Some(enabled) = show_inline_history {
                         log::info!("Inline history suggestions set to {}", enabled);
                         settings.show_inline_history = enabled;
+                    }
+                    if let Some(enabled) = highlight_paths {
+                        log::info!("Path highlighting set to {}", enabled);
+                        settings.highlight_paths = enabled;
                     }
                     if let Some(enabled) = show_inline_history_metadata {
                         log::info!("Inline history metadata set to {}", enabled);

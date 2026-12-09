@@ -540,6 +540,26 @@ If a command lacks a completion script, flyline can invoke [flycomp](https://git
 
 Flycomp settings are configurable with `flyline suggestions flycomp ...`.
 
+### Path highlighting
+Words in the buffer that name an existing path are underlined and coloured as you type.
+
+- Every existing directory in a path is coloured on its own, so in `ls /usr/bin/nonexistent` the `/usr/bin/` part is still highlighted as a directory. Directories are looked up at the `/` characters typed outside quotes, not at slashes inside quotes (`"a/b"`), escaped as `\/`, or coming from a variable's value.
+- The file type decides the colour: directories, sticky directories, symlinks, broken symlinks, executables, setuid and setgid files, named pipes, sockets and character/block devices.
+- Colours come from your `$LS_COLORS` (or the standard GNU defaults if it is unset). A file type without an `LS_COLORS` entry uses a built-in fallback colour, so regular files are underlined and broken symlinks are black on pink.
+- `http://` and `https://` words are highlighted as URLs.
+- Quoted paths (`cat "my dir/a b.txt"`), backslash-escaped spaces, and `~`, `~user`, `~+`, `~-` prefixes are supported. Plain `$NAME` and `${NAME}` references are expanded from the shell's variables (`$HOME/src/x`, `"$PWD/a b"`); an unset variable expands to nothing, as in the shell, while an unquoted one whose value the shell would split or glob is not looked up. Words containing globs, other expansions (`${X:-y}`, `$1`) or command substitutions are never looked up, nor are heredoc bodies, arithmetic, here-strings or file descriptor numbers. The value in `--opt=path` and `name=path` is coloured too.
+
+```bash
+flyline editor --highlight-paths false   # turn it off (default: true)
+
+# Optionally override individual slots (this replaces the underline too).
+# `ls-colors` restores the LS_COLORS-derived style
+flyline set-style path-directory="bold blue" path-broken-symlink="bold red"
+flyline set-style path-directory=ls-colors
+```
+
+The slots are `path-file`, `path-directory`, `path-sticky-directory`, `path-symlink`, `path-broken-symlink`, `path-executable`, `path-setuid`, `path-setgid`, `path-fifo`, `path-socket`, `path-char-device`, `path-block-device` and `path-url`.
+
 ### `LS_COLORS` styling
 Flyline styles your filename tab completion results according to `$LS_COLORS`:
 
