@@ -419,9 +419,14 @@ fn extract_command_name(flyline_cmd: &str) -> Option<String> {
 /// one entry per `flyline set-agent-mode` block found in the file.
 ///
 /// Each multi-line continuation block (lines ending with ` \`) is joined into
-/// a single command string.  Lines that begin with `#` are skipped.
+/// a single command string. The function replaces `"$FLYLINE_AGENT_PROMPT"`
+/// with the quoted prompt that the file assigns to it, so each suggestion
+/// works on its own. Lines that begin with `#` are skipped.
 pub fn parse_example_agent_commands() -> Vec<(String, String)> {
     let lines: Vec<&str> = EXAMPLE_AGENT_MODE.lines().collect();
+    let prompt = lines
+        .iter()
+        .find_map(|line| line.strip_prefix("FLYLINE_AGENT_PROMPT="));
     let mut results = Vec::new();
     let mut i = 0;
     while i < lines.len() {
@@ -446,6 +451,10 @@ pub fn parse_example_agent_commands() -> Vec<(String, String)> {
                 .map(|l| l.trim_end_matches('\\').trim())
                 .collect::<Vec<_>>()
                 .join(" ");
+            let cmd_str = match prompt {
+                Some(prompt) => cmd_str.replace("\"$FLYLINE_AGENT_PROMPT\"", prompt),
+                None => cmd_str,
+            };
 
             if let Some(cmd_name) = extract_command_name(&cmd_str) {
                 results.push((cmd_name, cmd_str));
