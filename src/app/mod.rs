@@ -2099,10 +2099,22 @@ impl<'a> App<'a> {
             .agent_prompt_history_manager
             .push_entry(self.buffer.buffer().to_string());
         let cmd_args = agent_cmd.command;
-        let final_arg = match agent_cmd.system_prompt.as_deref() {
-            Some(prompt) => format!("{}\n{}", prompt, buffer_str),
-            None => buffer_str.to_string(),
-        };
+        // Same sources as FixLastCommand: history, which applies HISTCONTROL and
+        // HISTIGNORE, and the current $? of the shell.
+        let last_command = self
+            .long_lived
+            .history_manager
+            .entries()
+            .last()
+            .map(|entry| entry.command.clone());
+        let exit_status = shell::backend().last_command_exit_status();
+        let final_arg = crate::agent_mode::build_agent_prompt(
+            agent_cmd.system_prompt.as_deref(),
+            &shell::backend().cwd(),
+            last_command.as_deref(),
+            exit_status,
+            buffer_str,
+        );
         // Build a human-readable representation of the full command being run.
         // Any word that contains a space is wrapped in single quotes, with any
         // embedded single quotes escaped using the shell '\'' idiom.
@@ -2128,6 +2140,10 @@ impl<'a> App<'a> {
         crate::reset_sigchld();
         match std::process::Command::new(prog)
             .args(args)
+            .envs(crate::agent_mode::last_command_env(
+                last_command.as_deref(),
+                exit_status,
+            ))
             .arg(&final_arg)
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped())
