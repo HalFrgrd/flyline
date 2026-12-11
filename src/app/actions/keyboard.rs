@@ -1569,10 +1569,18 @@ impl Binding {
         }
     }
 
-    /// Attach a label, shown in `flyline key list`.
+    /// Attach a label, shown in leader key hints and `flyline key list`.
     pub fn with_label(mut self, label: Option<String>) -> Self {
         self.label = label;
         self
+    }
+
+    /// Whether this binding only fires while the leader key is active.
+    fn requires_leader_key(&self) -> bool {
+        self.context
+            .literals
+            .iter()
+            .any(|lit| lit.var == ContextVar::LeaderKeyActive && !lit.negated)
     }
 
     /// Parse a user-provided binding from the CLI form
@@ -3373,6 +3381,81 @@ fn detect_binding_conflicts(user_bindings: &[Binding], remappings: &[KeyRemap]) 
     conflicts
 }
 
+fn bindings_by_priority(user_bindings: &[Binding]) -> impl Iterator<Item = &Binding> {
+    user_bindings
+        .iter()
+        .rev()
+        .chain(get_default_bindings().iter())
+}
+
+/// The first binding (highest priority first) whose context holds and that matches `key`.
+/// While leader hints are on and the leader is active, nothing runs if that binding is not a leader binding.
+fn select_binding<'b>(
+    bindings: impl IntoIterator<Item = &'b Binding>,
+    ctx: &ContextValues,
+    key: KeyEvent,
+    leader_hints: bool,
+) -> Option<&'b Binding> {
+    let binding = bindings
+        .into_iter()
+        .find(|binding| binding.context.evaluate(ctx) && binding.matches(key))?;
+    let overlay_owns_key = leader_hints && ctx.get(ContextVar::LeaderKeyActive);
+    if overlay_owns_key && !binding.requires_leader_key() {
+        return None;
+    }
+    Some(binding)
+}
+
+/// One line of the leader key hint overlay.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct LeaderHint {
+    pub(crate) keys: String,
+    pub(crate) label: String,
+}
+
+/// Hints for the leader bindings the next key press can run, sorted by key.
+/// `bindings` are in priority order, highest first; keys a higher binding takes are left out.
+pub(crate) fn leader_hints(
+    bindings: &[&Binding],
+    ctx: &ContextValues,
+    remappings: &[KeyRemap],
+) -> Vec<LeaderHint> {
+    let mut hints: Vec<LeaderHint> = bindings
+        .iter()
+        .enumerate()
+        .filter(|(_, binding)| binding.requires_leader_key() && binding.context.evaluate(ctx))
+        .filter_map(|(i, binding)| {
+            let higher = &bindings[..i];
+            let keys: Vec<String> = binding
+                .key_events
+                .iter()
+                .filter(|k| match k {
+                    KeyEventMatch::Exact(ev) => !higher
+                        .iter()
+                        .any(|b| b.context.evaluate(ctx) && b.matches(*ev)),
+                    // Wildcard keys are listed as-is.
+                    KeyEventMatch::AnyCharAndMods(_) => true,
+                })
+                .map(|k| k.display_with_remapping(remappings))
+                .collect();
+            let label = binding.label.clone().unwrap_or_else(|| {
+                binding
+                    .actions
+                    .iter()
+                    .map(|a| a.display_name())
+                    .collect::<Vec<_>>()
+                    .join("+")
+            });
+            (!keys.is_empty()).then(|| LeaderHint {
+                keys: keys.join(", "),
+                label,
+            })
+        })
+        .collect();
+    hints.sort_by_key(|h| h.keys.to_lowercase());
+    hints
+}
+
 /// Print all keybindings as a formatted table to stdout, ordered from lowest
 /// to highest priority.  User-defined bindings appear above the defaults and
 /// are marked with `*` in the rightmost column.
@@ -3553,6 +3636,16 @@ pub fn print_bindings_table(
 }
 
 impl App<'_> {
+    pub(crate) fn current_leader_hints(&self) -> Vec<LeaderHint> {
+        let settings = crate::settings();
+        let bindings: Vec<&Binding> = bindings_by_priority(&settings.keybindings).collect();
+        leader_hints(
+            &bindings,
+            &ContextValues::evaluate(self),
+            &settings.key_remappings,
+        )
+    }
+
     pub fn handle_key_event(&mut self, key: KeyEvent) {
         let _timer = crate::perf::PerfTimer::start("handle_key_event");
         let initial_leader_time = self.leader_key_active_at;
@@ -3572,13 +3665,14 @@ impl App<'_> {
         // Find the highest-priority binding whose context is satisfied and
         // matches the key event. User bindings take priority over default bindings.
         let find_binding = |key: KeyEvent| {
-            crate::settings()
-                .keybindings
-                .iter()
-                .rev()
-                .chain(get_default_bindings().iter())
-                .find(|binding| binding.context.evaluate(&context_values) && binding.matches(key))
-                .map(|binding| (binding.actions.clone(), binding.context.display()))
+            let settings = crate::settings();
+            select_binding(
+                bindings_by_priority(&settings.keybindings),
+                &context_values,
+                key,
+                settings.leader_hints,
+            )
+            .map(|binding| (binding.actions.clone(), binding.context.display()))
         };
         let mut matched: Option<(Vec<KeyEventAction>, String)> = find_binding(key);
 
@@ -4613,6 +4707,101 @@ mod tests {
 
         let res_al = remap_key_completer(OsStr::new("al"));
         assert!(res_al.iter().any(|c| c.get_value() == "Alt"));
+    }
+
+    fn ctx_with(true_vars: &[ContextVar]) -> ContextValues {
+        ContextValues {
+            values: ContextVar::VARIANTS
+                .iter()
+                .map(|v| *v == ContextVar::Always || true_vars.contains(v))
+                .collect(),
+            _marker: std::marker::PhantomData,
+        }
+    }
+
+    fn bind(key: &str, ctx_action: &str) -> Binding {
+        Binding::try_new_from_strs(key, ctx_action).unwrap()
+    }
+
+    fn hints_with_leader(bindings: &[Binding], remaps: &[KeyRemap]) -> Vec<LeaderHint> {
+        let bindings: Vec<&Binding> = bindings.iter().collect();
+        leader_hints(&bindings, &ctx_with(&[ContextVar::LeaderKeyActive]), remaps)
+    }
+
+    fn hint(keys: &str, label: &str) -> LeaderHint {
+        LeaderHint {
+            keys: keys.to_string(),
+            label: label.to_string(),
+        }
+    }
+
+    #[test]
+    fn test_leader_hints_list_active_leader_bindings_sorted() {
+        let bindings = [
+            bind("w", "leaderKeyActive=clearBuffer").with_label(Some("worktrees".to_string())),
+            bind("g", "leaderKeyActive=clearBuffer+unsetLeaderKey"),
+            bind("Ctrl+x", "always=setLeaderKey"),
+            bind("h", "!leaderKeyActive=clearBuffer"),
+            bind("x", "leaderKeyActive+bufferIsEmpty=clearBuffer"),
+        ];
+        assert_eq!(
+            hints_with_leader(&bindings, &[]),
+            vec![
+                hint("g", "clearBuffer+unsetLeaderKey"),
+                hint("w", "worktrees")
+            ]
+        );
+    }
+
+    #[test]
+    fn test_leader_hints_empty_when_leader_inactive() {
+        let bindings = [bind("g", "leaderKeyActive=clearBuffer")];
+        let bindings: Vec<&Binding> = bindings.iter().collect();
+        assert!(leader_hints(&bindings, &ctx_with(&[]), &[]).is_empty());
+    }
+
+    #[test]
+    fn test_leader_hints_skip_keys_taken_by_higher_binding() {
+        let gh = Binding::new(
+            &[
+                KeyEventMatch::try_from("g").unwrap(),
+                KeyEventMatch::try_from("h").unwrap(),
+            ],
+            ContextVar::LeaderKeyActive.into(),
+            &[KeyEventAction::ClearBuffer],
+        );
+        let bindings = [
+            bind("g", "always=clearBuffer"),
+            gh.with_label(Some("gh".to_string())),
+            bind("h", "leaderKeyActive=clearBuffer").with_label(Some("older".to_string())),
+        ];
+        assert_eq!(hints_with_leader(&bindings, &[]), vec![hint("h", "gh")]);
+    }
+
+    #[test]
+    fn test_leader_hints_show_the_physical_key_under_remap() {
+        let bindings = [bind("z", "leaderKeyActive=clearBuffer")];
+        let remaps = [try_parse_remap("tab", "z").unwrap()];
+        assert!(
+            hints_with_leader(&bindings, &remaps)[0]
+                .keys
+                .contains("Tab")
+        );
+    }
+
+    #[test]
+    fn test_select_binding_runs_only_leader_bindings_while_hints_show() {
+        let bindings = [
+            bind("g", "leaderKeyActive=clearBuffer"),
+            bind("Enter", "always=submitOrNewline"),
+        ];
+        let leader = ctx_with(&[ContextVar::LeaderKeyActive]);
+        let g = key(KeyCode::Char('g'));
+        let enter = key(KeyCode::Enter);
+        assert!(select_binding(bindings.iter(), &leader, g, true).is_some());
+        assert!(select_binding(bindings.iter(), &leader, enter, true).is_none());
+        assert!(select_binding(bindings.iter(), &leader, enter, false).is_some());
+        assert!(select_binding(bindings.iter(), &ctx_with(&[]), enter, true).is_some());
     }
 
     #[test]

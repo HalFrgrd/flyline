@@ -561,11 +561,15 @@ impl<'a> App<'a> {
         app
     }
 
+    /// While leader hints are on, the leader key state lasts until the next key press.
     pub(super) fn leader_key_active(&self) -> bool {
-        leader_key_within_timeout(
-            self.leader_key_active_at,
-            crate::settings().leader_key_timeout_ms,
-        )
+        let settings = crate::settings();
+        self.leader_key_active_at.is_some()
+            && (settings.leader_hints
+                || leader_key_within_timeout(
+                    self.leader_key_active_at,
+                    settings.leader_key_timeout_ms,
+                ))
     }
 
     fn sync_viewport_top_from_cpr(&mut self) {
@@ -1161,6 +1165,9 @@ impl<'a> App<'a> {
                         }
                         TerminaEvent::Paste(pasted) => {
                             log::trace!("Pasted content: {}", pasted);
+                            if crate::settings().leader_hints {
+                                self.leader_key_active_at = None;
+                            }
                             self.buffer.delete_selection();
                             self.buffer.insert_str(&pasted);
                             self.on_possible_buffer_change();

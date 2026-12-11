@@ -539,8 +539,13 @@ enum Commands {
         #[arg(long = "clear-defaults", default_missing_value = "true", num_args = 0..=1)]
         clear_defaults: Option<bool>,
         /// How long the leader key state lasts, in milliseconds. Default is `1000`.
+        /// Ignored while `--leader-hints` is on.
         #[arg(long = "leader-timeout", value_name = "MS")]
         leader_timeout: Option<u64>,
+        /// Show an overlay listing the leader key bindings while the leader key is active.
+        /// While on, the leader key state lasts until the next key press. Default is `false`.
+        #[arg(long = "leader-hints", default_missing_value = "true", num_args = 0..=1)]
+        leader_hints: Option<bool>,
         #[command(subcommand)]
         subcommand: Option<KeySubcommands>,
     },
@@ -794,7 +799,7 @@ enum KeySubcommands {
         /// (e.g. "always=submitOrNewline").
         #[arg(add = ArgValueCompleter::new(actions::possible_context_action_completions), num_args = 1)]
         context_and_action: String,
-        /// Short description shown in `flyline key list`.
+        /// Short description shown in leader key hints and `flyline key list`.
         #[arg(long = "label", value_name = "TEXT")]
         label: Option<String>,
     },
@@ -1390,6 +1395,7 @@ pub(crate) fn call(words: *const bash_symbols::WordList) -> c_int {
                     debug,
                     clear_defaults,
                     leader_timeout,
+                    leader_hints,
                     subcommand,
                 }) => {
                     if let Some(ms) = leader_timeout {
@@ -1405,6 +1411,10 @@ pub(crate) fn call(words: *const bash_symbols::WordList) -> c_int {
                         settings.clear_default_keybindings = enabled;
                         actions::CLEAR_DEFAULTS
                             .store(enabled, std::sync::atomic::Ordering::Relaxed);
+                    }
+                    if let Some(enabled) = leader_hints {
+                        log::info!("Leader key hints: {}", enabled);
+                        settings.leader_hints = enabled;
                     }
 
                     match subcommand {

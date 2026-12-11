@@ -382,8 +382,11 @@ pub struct Settings {
     pub clear_default_keybindings: bool,
     /// Show the last key event and dispatched action above the prompt.
     pub key_debug: bool,
-    /// How long the leader key state lasts, in milliseconds.
+    /// How long the leader key state lasts, in milliseconds, when leader hints are off.
     pub leader_key_timeout_ms: u64,
+    /// Show an overlay listing the leader key bindings while the leader key is active.
+    /// When enabled, the leader key state lasts until the next key press.
+    pub leader_hints: bool,
     /// Show the last mouse event above the prompt.
     pub mouse_debug: bool,
     /// Whether to change the mouse cursor shape depending on what is hovered.
@@ -452,6 +455,7 @@ impl Default for Settings {
             clear_default_keybindings: false,
             key_debug: false,
             leader_key_timeout_ms: 1000,
+            leader_hints: false,
             mouse_debug: false,
             mouse_change_shape: true,
             history_jsonl_path: crate::history::default_jsonl_path(),

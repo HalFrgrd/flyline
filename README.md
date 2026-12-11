@@ -886,6 +886,16 @@ To describe a binding in `flyline key list`, add `--label`:
 flyline key bind --label 'git status' Ctrl+f 'leaderKeyActive=clearBuffer+insertString(git status)+submitOrNewline'
 ```
 
+To list the available follow-up keys below the prompt while the leader key is active, turn on leader hints. They work like Neovim's which-key:
+```bash
+flyline key --leader-hints
+
+flyline key bind --label 'git status' Ctrl+f 'leaderKeyActive=clearBuffer+insertString(git status)+submitOrNewline'
+flyline key bind --label 'git commit' g 'leaderKeyActive=clearBuffer+insertString(git commit -m)'
+```
+
+While hints are on, the leader key state lasts until the next key press instead of timing out. A key without a leader binding only cancels the leader key state. A binding's `--label` is its hint text. Bindings without a label show their action names.
+
 ## Common settings
 
 ### Word part movement (`Alt+Left` / `Alt+Right`)
