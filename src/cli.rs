@@ -538,6 +538,14 @@ enum Commands {
         /// Clear all default built-in keybindings.
         #[arg(long = "clear-defaults", default_missing_value = "true", num_args = 0..=1)]
         clear_defaults: Option<bool>,
+        /// How long the leader key state lasts, in milliseconds. Default is `1000`.
+        /// Ignored while `--leader-hints` is on.
+        #[arg(long = "leader-timeout", value_name = "MS")]
+        leader_timeout: Option<u64>,
+        /// Show an overlay listing the leader key bindings while the leader key is active.
+        /// While on, the leader key state lasts until the next key press. Default is `false`.
+        #[arg(long = "leader-hints", default_missing_value = "true", num_args = 0..=1)]
+        leader_hints: Option<bool>,
         #[command(subcommand)]
         subcommand: Option<KeySubcommands>,
     },
@@ -776,6 +784,7 @@ enum KeySubcommands {
     ///   flyline key bind Tab inlineSuggestionAvailable+cursorAtEnd=inlineSuggestionAccept
     ///   flyline key bind Alt+Left always=moveLeftOneWordPart
     ///   flyline key bind Ctrl+g 'always=insertString(git checkout -b )'  # Must be quoted to avoid shell syntax errors
+    ///   flyline key bind --label 'git status' g 'leaderKeyActive=insertString(git status)'
     #[command(
         name = "bind",
         verbatim_doc_comment,
@@ -790,6 +799,9 @@ enum KeySubcommands {
         /// (e.g. "always=submitOrNewline").
         #[arg(add = ArgValueCompleter::new(actions::possible_context_action_completions), num_args = 1)]
         context_and_action: String,
+        /// Short description shown in leader key hints and `flyline key list`.
+        #[arg(long = "label", value_name = "TEXT")]
+        label: Option<String>,
     },
     /// List all keybindings from lowest to highest priority.
     ///
@@ -1382,8 +1394,14 @@ pub(crate) fn call(words: *const bash_symbols::WordList) -> c_int {
                 Some(Commands::Key {
                     debug,
                     clear_defaults,
+                    leader_timeout,
+                    leader_hints,
                     subcommand,
                 }) => {
+                    if let Some(ms) = leader_timeout {
+                        log::info!("Leader key timeout: {} ms", ms);
+                        settings.leader_key_timeout_ms = ms;
+                    }
                     if let Some(enabled) = debug {
                         log::info!("Key debug mode enabled: {}", enabled);
                         settings.key_debug = enabled;
@@ -1394,16 +1412,22 @@ pub(crate) fn call(words: *const bash_symbols::WordList) -> c_int {
                         actions::CLEAR_DEFAULTS
                             .store(enabled, std::sync::atomic::Ordering::Relaxed);
                     }
+                    if let Some(enabled) = leader_hints {
+                        log::info!("Leader key hints: {}", enabled);
+                        settings.leader_hints = enabled;
+                    }
 
                     match subcommand {
                         Some(KeySubcommands::Bind {
                             key_sequence,
                             context_and_action,
+                            label,
                         }) => {
                             let binding = actions::Binding::try_new_from_strs(
                                 &key_sequence,
                                 &context_and_action,
-                            );
+                            )
+                            .map(|b| b.with_label(label));
                             match binding {
                                 Ok(binding) => {
                                     log::info!(

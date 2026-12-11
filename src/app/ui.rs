@@ -569,9 +569,7 @@ impl App<'_> {
 
         content.prompt_start = Some(content.cursor_position());
 
-        let leader_active = self
-            .leader_key_active_at
-            .is_some_and(|t| t.elapsed() < std::time::Duration::from_millis(1000));
+        let leader_active = self.leader_key_active();
 
         let (mut lprompt, rprompt, fill_span, prompt_ruler) = self.prompt_manager.get_ps1_lines(
             crate::settings().show_animations,
@@ -923,7 +921,26 @@ impl App<'_> {
             crate::settings().colour_palette.scrollbar()
         };
 
+        let show_leader_hints =
+            self.mode.is_running() && crate::settings().leader_hints && self.leader_key_active();
+
         match &mut self.content_mode {
+            // Leader hints replace the content-mode UI while they show.
+            _ if show_leader_hints => {
+                let leader_hints = self.current_leader_hints();
+                let palette = &crate::settings().colour_palette;
+                let lines = leader_hint_lines(
+                    &leader_hints,
+                    width,
+                    rows_left_before_end_of_screen,
+                    palette.normal_text().add_modifier(Modifier::BOLD),
+                    palette.secondary_text(),
+                );
+                for line in lines {
+                    content.newline();
+                    content.write_tagged_line(&TaggedLine::from_line(line, Tag::Normal), false);
+                }
+            }
             ContentMode::TabCompletion(active_suggestions) if self.mode.is_running() => {
                 if !active_suggestions.auto_started {
                     Self::render_user_suggestions(
@@ -2310,6 +2327,41 @@ fn auto_suggestions_popup_anchor_col(
     }
 }
 
+/// One `key → label` line per hint, cut to `width` and to at most `max_rows` lines.
+/// With no hints, one line says so, so an active leader is never invisible.
+fn leader_hint_lines(
+    hints: &[actions::LeaderHint],
+    width: u16,
+    max_rows: u16,
+    key_style: Style,
+    label_style: Style,
+) -> Vec<Line<'static>> {
+    let fit = |spans: &[Span<'static>]| {
+        Line::from(crate::content::take_prefix_of_spans(
+            spans,
+            width.saturating_sub(1) as usize,
+        ))
+    };
+    if hints.is_empty() {
+        return vec![fit(&[Span::styled("no leader bindings", label_style)])];
+    }
+    let key_width = hints
+        .iter()
+        .map(|h| h.keys.chars().count())
+        .max()
+        .unwrap_or(0);
+    hints
+        .iter()
+        .take(max_rows.max(1) as usize)
+        .map(|hint| {
+            fit(&[
+                Span::styled(format!("{:>key_width$}", hint.keys), key_style),
+                Span::styled(format!(" → {}", hint.label), label_style),
+            ])
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2317,6 +2369,40 @@ mod tests {
     use crate::history::{HistoryEntry, HistoryEntryFormatted};
     use crate::palette::Palette;
     use flybuffer::SubString;
+
+    fn hint_text(hints: &[actions::LeaderHint], width: u16, max_rows: u16) -> Vec<String> {
+        leader_hint_lines(hints, width, max_rows, Style::default(), Style::default())
+            .iter()
+            .map(|l| l.spans.iter().map(|s| s.content.as_ref()).collect())
+            .collect()
+    }
+
+    fn hint(keys: &str, label: &str) -> actions::LeaderHint {
+        actions::LeaderHint {
+            keys: keys.to_string(),
+            label: label.to_string(),
+        }
+    }
+
+    #[test]
+    fn test_leader_hint_lines_align_keys() {
+        let hints = [hint("g", "git status"), hint("Ctrl+f", "files")];
+        assert_eq!(
+            hint_text(&hints, 80, 10),
+            vec!["     g → git status", "Ctrl+f → files"]
+        );
+    }
+
+    #[test]
+    fn test_leader_hint_lines_fit_width_and_rows() {
+        let hints = [hint("g", "git status"), hint("w", "worktrees")];
+        assert_eq!(hint_text(&hints, 8, 1), vec!["g → git"]);
+    }
+
+    #[test]
+    fn test_leader_hint_lines_say_when_empty() {
+        assert_eq!(hint_text(&[], 80, 10), vec!["no leader bindings"]);
+    }
 
     #[test]
     fn test_auto_suggestions_popup_anchor_col_uses_cursor_col_for_empty_wuc() {

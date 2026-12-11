@@ -245,6 +245,11 @@ target "demo-cursor-style-extracted" {
     dockerfile = "docker/demo_cursor_style.Dockerfile"
 }
 
+target "demo-leader-hints-extracted" {
+    inherits = ["_demo-base"]
+    dockerfile = "docker/demo_leader_hints.Dockerfile"
+}
+
 group "demos" {
     targets = [
         "demo-overview-extracted",
@@ -265,7 +270,8 @@ group "demos" {
         "demo-auto-tab-completion-extracted",
         "demo-glob-expansion-extracted",
         "demo-flycomp-extracted",
-        "demo-cursor-style-extracted"
+        "demo-cursor-style-extracted",
+        "demo-leader-hints-extracted"
     ]
 }
 

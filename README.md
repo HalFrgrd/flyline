@@ -855,6 +855,8 @@ A: Instead of manually duplicating multiple context-dependent bindings from `Up`
 
 Flyline supports leader key sequences. A leader key sequence allows you to press a prefix key (like `Ctrl+x`), which activates a temporary leader key state (for up to 1000ms). While that state is active, you can press a subsequent key to trigger a specific binding.
 
+To change the 1000ms, use `flyline key --leader-timeout <MS>`.
+
 To set up leader key bindings:
 ```bash
 # Bind the prefix key to `setLeaderKey`**:
@@ -878,6 +880,23 @@ flyline create-prompt-widget leader-mode --name FLYLINE_LEADER_MODE 'LEADER' ''
 # And include it in your `PS1`/`RPS1`/`PS1_FILL`/`PROMPT_RULER`:
 export RPS1='FLYLINE_LEADER_MODE'
 ```
+
+To describe a binding in `flyline key list`, add `--label`:
+```bash
+flyline key bind --label 'git status' Ctrl+f 'leaderKeyActive=clearBuffer+insertString(git status)+submitOrNewline'
+```
+
+To list the available follow-up keys below the prompt while the leader key is active, turn on leader hints. They work like Neovim's which-key:
+```bash
+flyline key --leader-hints
+
+flyline key bind --label 'git status' Ctrl+f 'leaderKeyActive=clearBuffer+insertString(git status)+submitOrNewline'
+flyline key bind --label 'git commit' g 'leaderKeyActive=clearBuffer+insertString(git commit -m)'
+```
+
+[![Leader hints demo](https://github.com/HalFrgrd/flyline/releases/download/assets/demo_leader_hints.gif)](https://github.com/HalFrgrd/evp)
+
+While hints are on, the leader key state lasts until the next key press instead of timing out. A key without a leader binding only cancels the leader key state. A binding's `--label` is its hint text. Bindings without a label show their action names.
 
 ## Common settings
 
