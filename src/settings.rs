@@ -382,6 +382,8 @@ pub struct Settings {
     pub clear_default_keybindings: bool,
     /// Show the last key event and dispatched action above the prompt.
     pub key_debug: bool,
+    /// How long the leader key state lasts, in milliseconds.
+    pub leader_key_timeout_ms: u64,
     /// Show the last mouse event above the prompt.
     pub mouse_debug: bool,
     /// Whether to change the mouse cursor shape depending on what is hovered.
@@ -449,6 +451,7 @@ impl Default for Settings {
             key_remappings: Vec::default(),
             clear_default_keybindings: false,
             key_debug: false,
+            leader_key_timeout_ms: 1000,
             mouse_debug: false,
             mouse_change_shape: true,
             history_jsonl_path: crate::history::default_jsonl_path(),
