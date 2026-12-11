@@ -855,6 +855,8 @@ A: Instead of manually duplicating multiple context-dependent bindings from `Up`
 
 Flyline supports leader key sequences. A leader key sequence allows you to press a prefix key (like `Ctrl+x`), which activates a temporary leader key state (for up to 1000ms). While that state is active, you can press a subsequent key to trigger a specific binding.
 
+To change the 1000ms, use `flyline key --leader-timeout <MS>`.
+
 To set up leader key bindings:
 ```bash
 # Bind the prefix key to `setLeaderKey`**:

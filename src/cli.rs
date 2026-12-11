@@ -538,6 +538,9 @@ enum Commands {
         /// Clear all default built-in keybindings.
         #[arg(long = "clear-defaults", default_missing_value = "true", num_args = 0..=1)]
         clear_defaults: Option<bool>,
+        /// How long the leader key state lasts, in milliseconds. Default is `1000`.
+        #[arg(long = "leader-timeout", value_name = "MS")]
+        leader_timeout: Option<u64>,
         #[command(subcommand)]
         subcommand: Option<KeySubcommands>,
     },
@@ -1382,8 +1385,13 @@ pub(crate) fn call(words: *const bash_symbols::WordList) -> c_int {
                 Some(Commands::Key {
                     debug,
                     clear_defaults,
+                    leader_timeout,
                     subcommand,
                 }) => {
+                    if let Some(ms) = leader_timeout {
+                        log::info!("Leader key timeout: {} ms", ms);
+                        settings.leader_key_timeout_ms = ms;
+                    }
                     if let Some(enabled) = debug {
                         log::info!("Key debug mode enabled: {}", enabled);
                         settings.key_debug = enabled;

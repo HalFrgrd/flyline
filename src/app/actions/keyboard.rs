@@ -4858,9 +4858,7 @@ impl ContextVar {
                     false
                 }
             }
-            ContextVar::LeaderKeyActive => app
-                .leader_key_active_at
-                .is_some_and(|t| t.elapsed() < std::time::Duration::from_millis(1000)),
+            ContextVar::LeaderKeyActive => app.leader_key_active(),
             ContextVar::RightClickMenuOpen => app.right_click_popup_pos.is_some(),
         }
     }

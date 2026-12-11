@@ -86,6 +86,11 @@ pub static GLOBAL_EVENT_READER: LazyLock<termina::EventReader> = LazyLock::new(|
 /// cursor is rendered in the unfocused (dim, non-animated) state.
 const IDLE_TIMEOUT: Duration = Duration::from_secs(30);
 
+/// Whether a leader key pressed at `active_at` is still waiting for its follow-up key.
+fn leader_key_within_timeout(active_at: Option<std::time::Instant>, timeout_ms: u64) -> bool {
+    active_at.is_some_and(|t| t.elapsed() < Duration::from_millis(timeout_ms))
+}
+
 fn restore_terminal(write: &mut impl std::io::Write) {
     let reset = |code| Csi::Mode(DecMode::ResetDecPrivateMode(DecPrivateMode::Code(code)));
     let _ = write!(
@@ -556,6 +561,13 @@ impl<'a> App<'a> {
         app
     }
 
+    pub(super) fn leader_key_active(&self) -> bool {
+        leader_key_within_timeout(
+            self.leader_key_active_at,
+            crate::settings().leader_key_timeout_ms,
+        )
+    }
+
     fn sync_viewport_top_from_cpr(&mut self) {
         let req_csi = Csi::Cursor(CsiCursor::RequestActivePositionReport);
         let _ = crate::flush_stdout!("{req_csi}");
@@ -841,10 +853,7 @@ impl<'a> App<'a> {
                 redraw = true;
             }
 
-            if self
-                .leader_key_active_at
-                .is_some_and(|t| t.elapsed() >= std::time::Duration::from_millis(1000))
-            {
+            if self.leader_key_active_at.is_some() && !self.leader_key_active() {
                 self.leader_key_active_at = None;
                 redraw = true;
             }
@@ -2615,6 +2624,14 @@ mod tests {
     use super::*;
     use ratatui::buffer::Buffer;
     use ratatui::layout::Rect;
+
+    #[test]
+    fn test_leader_key_within_timeout() {
+        let now = std::time::Instant::now();
+        assert!(leader_key_within_timeout(Some(now), 60_000));
+        assert!(!leader_key_within_timeout(Some(now), 0));
+        assert!(!leader_key_within_timeout(None, 60_000));
+    }
 
     #[test]
     fn test_compute_line_width_from_buffer_and_wrapped_rows() {
