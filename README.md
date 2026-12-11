@@ -894,6 +894,8 @@ flyline key bind --label 'git status' Ctrl+f 'leaderKeyActive=clearBuffer+insert
 flyline key bind --label 'git commit' g 'leaderKeyActive=clearBuffer+insertString(git commit -m)'
 ```
 
+[![Leader hints demo](https://github.com/HalFrgrd/flyline/releases/download/assets/demo_leader_hints.gif)](https://github.com/HalFrgrd/evp)
+
 While hints are on, the leader key state lasts until the next key press instead of timing out. A key without a leader binding only cancels the leader key state. A binding's `--label` is its hint text. Bindings without a label show their action names.
 
 ## Common settings
