@@ -1543,6 +1543,7 @@ pub struct Binding {
     key_events: Vec<KeyEventMatch>,
     context: ContextExpr,
     actions: Vec<KeyEventAction>,
+    label: Option<String>,
 }
 
 impl Binding {
@@ -1564,7 +1565,14 @@ impl Binding {
             key_events: unique_events,
             context,
             actions: actions.to_vec(),
+            label: None,
         }
+    }
+
+    /// Attach a label, shown in `flyline key list`.
+    pub fn with_label(mut self, label: Option<String>) -> Self {
+        self.label = label;
+        self
     }
 
     /// Parse a user-provided binding from the CLI form
@@ -1653,7 +1661,8 @@ impl Binding {
         })
     }
 
-    /// Human-readable display of the binding matching the CLI format `<KEY> <CONTEXT>=<ACTION>`.
+    /// Human-readable display of the binding matching the CLI format
+    /// `[--label '<LABEL>'] <KEY> <CONTEXT>=<ACTION>`.
     pub fn display(&self) -> String {
         let keys = self
             .key_events
@@ -1668,7 +1677,13 @@ impl Binding {
             .map(|a| a.display_name())
             .collect::<Vec<_>>()
             .join("+");
-        format!("{keys} {context}={actions}")
+        match &self.label {
+            Some(label) => format!(
+                "--label '{}' {keys} {context}={actions}",
+                label.escape_debug()
+            ),
+            None => format!("{keys} {context}={actions}"),
+        }
     }
 }
 
@@ -3398,12 +3413,14 @@ pub fn print_bindings_table(
             .map(|a| a.display_name())
             .collect::<Vec<_>>()
             .join("+");
-        let description = binding
-            .actions
-            .iter()
-            .map(|a| a.description())
-            .collect::<Vec<_>>()
-            .join(" + ");
+        let description = binding.label.clone().unwrap_or_else(|| {
+            binding
+                .actions
+                .iter()
+                .map(|a| a.description())
+                .collect::<Vec<_>>()
+                .join(" + ")
+        });
         Row {
             keys,
             context: binding.context.display(),
@@ -4596,6 +4613,23 @@ mod tests {
 
         let res_al = remap_key_completer(OsStr::new("al"));
         assert!(res_al.iter().any(|c| c.get_value() == "Alt"));
+    }
+
+    #[test]
+    fn test_display_includes_label() {
+        let binding = Binding::try_new_from_strs("g", "leaderKeyActive=clearBuffer")
+            .unwrap()
+            .with_label(Some("git".to_string()));
+        assert_eq!(
+            binding.display(),
+            "--label 'git' g leaderKeyActive=clearBuffer"
+        );
+    }
+
+    #[test]
+    fn test_display_without_label_is_unchanged() {
+        let binding = Binding::try_new_from_strs("g", "leaderKeyActive=clearBuffer").unwrap();
+        assert_eq!(binding.display(), "g leaderKeyActive=clearBuffer");
     }
 
     #[test]

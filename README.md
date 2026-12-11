@@ -881,6 +881,11 @@ flyline create-prompt-widget leader-mode --name FLYLINE_LEADER_MODE 'LEADER' ''
 export RPS1='FLYLINE_LEADER_MODE'
 ```
 
+To describe a binding in `flyline key list`, add `--label`:
+```bash
+flyline key bind --label 'git status' Ctrl+f 'leaderKeyActive=clearBuffer+insertString(git status)+submitOrNewline'
+```
+
 ## Common settings
 
 ### Word part movement (`Alt+Left` / `Alt+Right`)

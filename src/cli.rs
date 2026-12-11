@@ -779,6 +779,7 @@ enum KeySubcommands {
     ///   flyline key bind Tab inlineSuggestionAvailable+cursorAtEnd=inlineSuggestionAccept
     ///   flyline key bind Alt+Left always=moveLeftOneWordPart
     ///   flyline key bind Ctrl+g 'always=insertString(git checkout -b )'  # Must be quoted to avoid shell syntax errors
+    ///   flyline key bind --label 'git status' g 'leaderKeyActive=insertString(git status)'
     #[command(
         name = "bind",
         verbatim_doc_comment,
@@ -793,6 +794,9 @@ enum KeySubcommands {
         /// (e.g. "always=submitOrNewline").
         #[arg(add = ArgValueCompleter::new(actions::possible_context_action_completions), num_args = 1)]
         context_and_action: String,
+        /// Short description shown in `flyline key list`.
+        #[arg(long = "label", value_name = "TEXT")]
+        label: Option<String>,
     },
     /// List all keybindings from lowest to highest priority.
     ///
@@ -1407,11 +1411,13 @@ pub(crate) fn call(words: *const bash_symbols::WordList) -> c_int {
                         Some(KeySubcommands::Bind {
                             key_sequence,
                             context_and_action,
+                            label,
                         }) => {
                             let binding = actions::Binding::try_new_from_strs(
                                 &key_sequence,
                                 &context_and_action,
-                            );
+                            )
+                            .map(|b| b.with_label(label));
                             match binding {
                                 Ok(binding) => {
                                     log::info!(
