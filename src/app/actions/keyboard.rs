@@ -2473,14 +2473,6 @@ pub static DEFAULT_BINDINGS: LazyLock<Vec<Binding>> = LazyLock::new(|| {
         ),
         Binding::new(
             &expand_variations![KC::Enter.into()],
-            ContextVar::TabCompletionPreviewAvailable.into(),
-            &[
-                KeyEventAction::TabCompletionAcceptEntry,
-                KeyEventAction::SubmitOrNewline,
-            ],
-        ),
-        Binding::new(
-            &expand_variations![KC::Enter.into()],
             ContextVar::TabCompletionEntrySelected.into(),
             &[KeyEventAction::TabCompletionAcceptEntry],
         ),

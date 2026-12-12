@@ -457,9 +457,9 @@ Note that you will need to have [set up completions in normal Bash first](https:
 ### Completion previews
 
 Selected completions appear in italics in the command line, with characters matching your input in bold.
-Use Tab to browse, Enter to accept and run the command in one press, or Escape to dismiss the preview.
+Use Tab to browse, Enter to accept the completion, or Escape to dismiss the preview.
 
-Previews are enabled by default. Disable them to restore two-step Enter (accept, then run):
+Previews are enabled by default:
 
 ```bash
 flyline --preview false  # disable

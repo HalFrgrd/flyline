@@ -201,9 +201,10 @@ def main():
         bash_path=arguments.bash.resolve(strict=True),
     )
     run(
-        "Tab cycling, one Enter accepts and executes",
+        "Tab cycling, first Enter accepts without executing, second Enter executes",
         [(b"__cycle f", 0.15), (b"\t", 0.5), (b"\t", 0.1),
-         (b"\r", 0.1)], "foo", italic_after=1, cursor_after={1: 12, 2: 12},
+         (b"\r", 0.2), (b"\r", 0.1)], "foo", italic_after=1, cursor_after={1: 12, 2: 12},
+        no_result_after={3},
     )
     run(
         "Escape preserves original input",
@@ -219,17 +220,19 @@ def main():
         [(b"__cycle f\t", 0.5), (b"\x19", 0.1), (b"\x07", 0.1)], "far foo",
     )
     run(
-        "arrow navigation then one Enter executes",
-        [(b"__cycle f\t", 0.5), (b"\x1b[B", 0.1), (b"\r", 0.1)], "foo",
+        "arrow navigation then Enter accepts and second Enter executes",
+        [(b"__cycle f\t", 0.5), (b"\x1b[B", 0.1), (b"\r", 0.2), (b"\r", 0.1)], "foo",
+        no_result_after={2},
     )
     run(
-        "Shift Tab wraps backwards then one Enter executes",
-        [(b"__cycle f\t", 0.5), (b"\x1b[Z", 0.1), (b"\r", 0.1)], "foo",
+        "Shift Tab wraps backwards then Enter accepts and second Enter executes",
+        [(b"__cycle f\t", 0.5), (b"\x1b[Z", 0.1), (b"\r", 0.2), (b"\r", 0.1)], "foo",
+        no_result_after={2},
     )
     run(
         "unselected background becomes selected on Tab",
         [(b"\x1b[200~__cycle f\x1b[201~", 0.1), (b"\x1b[C", 0.5), (b"\t", 0.15), (b"\t", 0.1),
-         (b"\r", 0.1)], "foo", inline=True,
+         (b"\r", 0.2), (b"\r", 0.1)], "foo", inline=True, no_result_after={4},
     )
     run(
         "automatic menu cancellation",
@@ -251,17 +254,19 @@ def main():
             "foo", preview=False, italic_after=0, no_result_after={2},
         )
     run(
-        "explicitly enabled preview accepts and executes with one Enter",
-        [(b"__cycle f\t", 0.5), (b"\t", 0.1), (b"\r", 0.1)], "foo", preview=True,
+        "explicitly enabled preview accepts without execution until the second Enter",
+        [(b"__cycle f\t", 0.5), (b"\t", 0.1), (b"\r", 0.3), (b"\r", 0.1)],
+        "foo", preview=True, no_result_after={2},
     )
     run(
         "preview preserves trailing arguments",
         [(b"__cycle f tail", 0.15), (b"\x1b[D" * 5, 0.1), (b"\t", 0.5),
-         (b"\t", 0.1), (b"\r", 0.1)], "foo tail",
+         (b"\t", 0.1), (b"\r", 0.2), (b"\r", 0.1)], "foo tail", no_result_after={4},
     )
     run(
-        "Ctrl J also accepts and executes in one press",
-        [(b"__cycle f\t", 0.5), (b"\t", 0.1), (b"\n", 0.1)], "foo",
+        "Ctrl J also accepts without executing until the second press",
+        [(b"__cycle f\t", 0.5), (b"\t", 0.1), (b"\n", 0.2), (b"\n", 0.1)], "foo",
+        no_result_after={2},
     )
     run(
         "unselected automatic suggestion is not accepted by Enter",
@@ -269,9 +274,10 @@ def main():
         "f", automatic=True,
     )
     run(
-        "selected automatic suggestion executes with one Enter",
+        "selected automatic suggestion accepts on first Enter and executes on second",
         [(b"\x1b[200~__cycle f\x1b[201~", 0.1), (b"\x1b[C", 0.5),
-         (b"\x1b[B", 0.1), (b"\r", 0.1)], "far", automatic=True,
+         (b"\x1b[B", 0.1), (b"\r", 0.2), (b"\r", 0.1)], "far", automatic=True,
+        no_result_after={3},
     )
     for accept in [b"\x1b[C", b"\x1b[F"]:
         run(
@@ -303,26 +309,26 @@ def main():
     for typed, browse, expected in [("i\u0307", b"\t", "İabc"), ("İ", b"", "i\u0307xyz")]:
         run(
             f"case-expanding Unicode prefix keeps cursor at typed text ({typed!r})",
-            [(f"__cycle {typed}\t".encode(), 0.6), (browse, 0.2), (b"\r", 0.1)],
-            expected, cursor_after={0: 12, 1: 12},
+            [(f"__cycle {typed}\t".encode(), 0.6), (browse, 0.2), (b"\r", 0.2), (b"\r", 0.1)],
+            expected, cursor_after={0: 12, 1: 12}, no_result_after={2},
             setup=(
                 "flyline suggestions set-fuzzy-mode none\n"
                 "__complete_cycle() { COMPREPLY=('İabc' 'i\u0307xyz'); }\n"
             ),
         )
     run(
-        "escaped filename space retains the cursor and executes the selected file",
-        [(b"\x1b[200~__cycle foo\\ \x1b[201~", 0.6), (b"\t", 0.6), (b"\r", 0.1)],
+        "escaped filename space retains the cursor and executes after accepting",
+        [(b"\x1b[200~__cycle foo\\ \x1b[201~", 0.6), (b"\t", 0.6), (b"\r", 0.2), (b"\r", 0.1)],
         "foo one", files=("foo one", "foo two"), menu_marker=b"FilenameExpansion",
-        cursor_after={0: 16, 1: 16},
+        cursor_after={0: 16, 1: 16}, no_result_after={2},
     )
     run(
         "incomplete command continues on the next line after accepting",
-        [(b"if __cycle f\t", 0.5), (b"\r", 0.1), (b"then :; fi\r", 0.1)], "far",
+        [(b"if __cycle f\t", 0.5), (b"\r", 0.2), (b"\r", 0.1), (b"then :; fi\r", 0.1)], "far",
     )
     run(
-        "explicit accept without execution is one undo step",
-        [(b"__cycle f\t", 0.5), (b"\t", 0.1), (b"\x14", 0.1),
+        "Enter accept without execution is one undo step",
+        [(b"__cycle f\t", 0.5), (b"\t", 0.1), (b"\r", 0.1),
          (b"\x1a", 0.1), (b"\x07", 0.1)], "f",
     )
 

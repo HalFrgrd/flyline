@@ -101,8 +101,7 @@ struct FlylineArgs {
     /// Show animations
     #[arg(long = "show-animations", default_missing_value = "true", num_args = 0..=1)]
     show_animations: Option<bool>,
-    /// Preview the selected completion in italics and submit it with Enter (default true).
-    /// When disabled, Enter accepts the completion without submitting the command.
+    /// Preview the selected completion in italics in the command line (default true).
     #[arg(long, default_missing_value = "true", num_args = 0..=1)]
     preview: Option<bool>,
     /// Run matrix animation in the terminal background. Use `on` to always show it, `off` to
