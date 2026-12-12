@@ -843,6 +843,11 @@ flyline key bind Ctrl+g 'always=clearBuffer+insertString(git checkout -b )'
 
 `clearBuffer+insertString(some command)+submitOrNewline` is a handy pattern of actions to quickly run `some command`.
 
+For clearing-related actions:
+- `clearScreen` clears the visible screen.
+- `clearScreenPreserveScrollback` clears the visible screen while preserving scrollback (CSI `22 J`; supported by terminals like kitty and ghostty).
+- `clearBuffer` clears the current command buffer.
+
 > [!IMPORTANT]
 > `submitOrNewline` will cause flyline to accept a well formed command.
 > Any actions after flyline accepts the buffer are dropped.
