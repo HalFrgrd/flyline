@@ -298,6 +298,9 @@ impl TextBuffer {
             return None;
         }
         let c = self.buf[self.cursor_byte..].chars().next()?;
+        if c == '\n' {
+            return None;
+        }
         self.push_snapshot(true);
         let len = c.len_utf8();
         self.buf.drain(self.cursor_byte..self.cursor_byte + len);
@@ -305,7 +308,8 @@ impl TextBuffer {
     }
 
     pub fn delete_char_before_cursor(&mut self) -> Option<char> {
-        if self.cursor_byte == 0 {
+        let line_start = self.line_start_pos();
+        if self.cursor_byte <= line_start {
             return None;
         }
         self.push_snapshot(true);
@@ -316,9 +320,62 @@ impl TextBuffer {
         Some(c)
     }
 
+    /// Delete up to `count` characters starting at the cursor (within the current line)
+    /// in a single undo step and return the deleted text in forward order.
+    pub fn delete_chars_at_cursor(&mut self, count: usize) -> String {
+        if count == 0 || self.cursor_byte >= self.buf.len() {
+            return String::new();
+        }
+        let line_end = self.line_end_pos();
+        let mut end = self.cursor_byte;
+        for (idx, (i, c)) in self.buf[self.cursor_byte..line_end]
+            .char_indices()
+            .enumerate()
+        {
+            if idx >= count {
+                break;
+            }
+            end = self.cursor_byte + i + c.len_utf8();
+        }
+        self.delete_range(self.cursor_byte..end)
+    }
+
+    /// Delete up to `count` characters immediately before the cursor (within the current line)
+    /// in a single undo step and return the deleted text in forward order.
+    pub fn delete_chars_before_cursor(&mut self, count: usize) -> String {
+        let line_start = self.line_start_pos();
+        if count == 0 || self.cursor_byte <= line_start {
+            return String::new();
+        }
+        let mut start = self.cursor_byte;
+        for (idx, (i, _)) in self.buf[line_start..self.cursor_byte]
+            .char_indices()
+            .rev()
+            .enumerate()
+        {
+            if idx >= count {
+                break;
+            }
+            start = line_start + i;
+        }
+        self.delete_range(start..self.cursor_byte)
+    }
+
+    /// Clamp the cursor back by one character if it sits at the end of a non-empty line
+    /// (standard Vim Normal mode cursor invariant).
+    pub fn clamp_cursor_to_normal_line_end(&mut self) {
+        let line_start = self.line_start_pos();
+        let line_end = self.line_end_pos();
+        if self.cursor_byte >= line_end && line_end > line_start {
+            self.cursor_byte = line_end;
+            self.move_left();
+        }
+    }
+
     pub fn delete_range(&mut self, range: std::ops::Range<usize>) -> String {
         let start = range.start.min(self.buf.len());
         let end = range.end.min(self.buf.len());
+        self.clear_selection();
         if start >= end {
             return String::new();
         }
@@ -340,13 +397,55 @@ impl TextBuffer {
 
     pub fn delete_current_line(&mut self) -> String {
         let start = self.line_start_pos();
-        let mut end = self.line_end_pos();
+        let end = self.line_end_pos();
+        let line_text = self.buf[start..end].to_string();
         if end < self.buf.len() && self.buf.as_bytes().get(end) == Some(&b'\n') {
-            end += 1;
+            self.delete_range(start..(end + 1))
         } else if start > 0 && self.buf.as_bytes().get(start - 1) == Some(&b'\n') {
-            return self.delete_range((start - 1)..end);
+            self.delete_range((start - 1)..end);
+            self.cursor_byte = self.line_start_pos();
+            format!("{line_text}\n")
+        } else {
+            self.delete_range(start..end)
         }
-        self.delete_range(start..end)
+    }
+
+    /// Clear the content of the current line without deleting its surrounding newline
+    /// (Vim `cc` / `S` behavior).
+    pub fn clear_current_line(&mut self) -> String {
+        let start = self.line_start_pos();
+        let end = self.line_end_pos();
+        let deleted = self.delete_range(start..end);
+        self.cursor_byte = start;
+        format!("{deleted}\n")
+    }
+
+    /// Replace up to `count` consecutive characters starting at the cursor with `c`
+    /// in a single undo step, leaving the cursor on the last replaced character.
+    pub fn replace_chars_at_cursor(&mut self, c: char, count: usize) {
+        if count == 0 || self.cursor_byte >= self.buf.len() {
+            return;
+        }
+        let line_end = self.line_end_pos();
+        let slice = &self.buf[self.cursor_byte..line_end];
+        let mut chars_to_replace = 0;
+        let mut replace_end = self.cursor_byte;
+        for (i, ch) in slice.char_indices() {
+            if chars_to_replace >= count {
+                break;
+            }
+            replace_end = self.cursor_byte + i + ch.len_utf8();
+            chars_to_replace += 1;
+        }
+        if chars_to_replace == 0 {
+            return;
+        }
+        self.push_snapshot(true);
+        let replacement: String = std::iter::repeat_n(c, chars_to_replace).collect();
+        let last_char_offset = replacement.len() - c.len_utf8();
+        self.buf.drain(self.cursor_byte..replace_end);
+        self.buf.insert_str(self.cursor_byte, &replacement);
+        self.cursor_byte += last_char_offset;
     }
 
     pub fn yank_current_line(&self) -> String {
@@ -364,8 +463,11 @@ impl TextBuffer {
         }
         self.push_snapshot(true);
         if is_linewise {
-            let clean = s.trim_end_matches('\n');
-            if after {
+            let clean = s.strip_suffix('\n').unwrap_or(s);
+            if self.buf.is_empty() {
+                self.buf.push_str(clean);
+                self.cursor_byte = 0;
+            } else if after {
                 let line_end = self.line_end_pos();
                 if line_end >= self.buf.len() {
                     let insert_text = format!("\n{}", clean);
@@ -382,19 +484,23 @@ impl TextBuffer {
                 self.buf.insert_str(line_start, &insert_text);
                 self.cursor_byte = line_start;
             }
-        } else if after {
-            if self.cursor_byte < self.buf.len()
-                && self.buf.as_bytes().get(self.cursor_byte) != Some(&b'\n')
-            {
-                let next_pos = self.right_move_pos();
-                self.buf.insert_str(next_pos, s);
-                self.cursor_byte = next_pos + s.len().saturating_sub(1);
+        } else {
+            let last_char_offset = s.char_indices().next_back().map_or(0, |(i, _)| i);
+            if after {
+                if self.cursor_byte < self.buf.len()
+                    && self.buf.as_bytes().get(self.cursor_byte) != Some(&b'\n')
+                {
+                    let next_pos = self.right_move_pos();
+                    self.buf.insert_str(next_pos, s);
+                    self.cursor_byte = next_pos + last_char_offset;
+                } else {
+                    self.buf.insert_str(self.cursor_byte, s);
+                    self.cursor_byte += last_char_offset;
+                }
             } else {
                 self.buf.insert_str(self.cursor_byte, s);
-                self.cursor_byte += s.len().saturating_sub(1);
+                self.cursor_byte += last_char_offset;
             }
-        } else {
-            self.buf.insert_str(self.cursor_byte, s);
         }
     }
 
@@ -889,5 +995,74 @@ mod test_editing_advanced {
         tb2.move_to_start();
         tb2.paste_str("new line\n", true, true);
         assert_eq!(tb2.buffer(), "line 1\nnew line\nline 2");
+    }
+
+    #[test]
+    fn test_paste_str_utf8_and_empty_linewise() {
+        // Multi-byte UTF-8 charwise paste must land on a valid char boundary.
+        let mut tb = TextBuffer::new("ab");
+        tb.cursor_byte = 0;
+        tb.paste_str("café", true, false);
+        assert_eq!(tb.buffer(), "acaféb");
+        assert!(tb.buffer().is_char_boundary(tb.cursor_byte));
+        assert_eq!(&tb.buffer()[tb.cursor_byte..], "éb");
+
+        // Linewise paste into empty buffer should not add a leading newline.
+        let mut empty = TextBuffer::new("");
+        empty.paste_str("hello\n", true, true);
+        assert_eq!(empty.buffer(), "hello");
+        assert_eq!(empty.cursor_byte, 0);
+    }
+
+    #[test]
+    fn test_delete_last_line_and_clear_line() {
+        let mut tb = TextBuffer::new("line 1\nline 2");
+        tb.cursor_byte = 7; // on "line 2"
+        let del = tb.delete_current_line();
+        assert_eq!(del, "line 2\n");
+        assert_eq!(tb.buffer(), "line 1");
+        tb.paste_str(&del, true, true);
+        assert_eq!(tb.buffer(), "line 1\nline 2");
+
+        // `clear_current_line` (`cc` / `S`) preserves surrounding newlines.
+        let mut tb2 = TextBuffer::new("line 1\nline 2\nline 3");
+        tb2.cursor_byte = 7;
+        let cleared = tb2.clear_current_line();
+        assert_eq!(cleared, "line 2\n");
+        assert_eq!(tb2.buffer(), "line 1\n\nline 3");
+        assert_eq!(tb2.cursor_byte, 7);
+    }
+
+    #[test]
+    fn test_replace_and_delete_chars_with_count() {
+        let mut tb = TextBuffer::new("abcdef");
+        tb.cursor_byte = 1;
+        tb.replace_chars_at_cursor('Z', 3);
+        assert_eq!(tb.buffer(), "aZZZef");
+        assert_eq!(tb.cursor_byte, 3); // on last replaced char
+
+        let mut tb2 = TextBuffer::new("abcdef");
+        tb2.cursor_byte = 4; // on 'e'
+        let del_before = tb2.delete_chars_before_cursor(3);
+        assert_eq!(del_before, "bcd"); // forward order, not reversed
+        assert_eq!(tb2.buffer(), "aef");
+        assert_eq!(tb2.cursor_byte, 1);
+
+        // `delete_chars_at_cursor` stops at newline.
+        let mut tb3 = TextBuffer::new("ab\ncd");
+        tb3.cursor_byte = 1;
+        let del_at = tb3.delete_chars_at_cursor(5);
+        assert_eq!(del_at, "b");
+        assert_eq!(tb3.buffer(), "a\ncd");
+    }
+
+    #[test]
+    fn test_delete_range_clears_selection() {
+        let mut tb = TextBuffer::new("hello world");
+        tb.set_selection_range(0..5, false);
+        assert!(tb.selection_range().is_some());
+        tb.delete_range(0..5);
+        assert!(tb.selection_range().is_none());
+        assert_eq!(tb.buffer(), " world");
     }
 }

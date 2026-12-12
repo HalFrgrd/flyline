@@ -285,22 +285,34 @@ impl TextBuffer {
         self.cursor_byte = self.first_non_whitespace_pos();
     }
 
+    fn last_char_byte_pos(&self) -> usize {
+        self.buf.char_indices().next_back().map_or(0, |(i, _)| i)
+    }
+
     pub fn word_end_pos(&self, delim: WordDelim) -> usize {
-        if self.cursor_byte >= self.buf.len() {
+        self.word_end_pos_from(self.cursor_byte, delim)
+    }
+
+    pub fn move_word_end(&mut self, delim: WordDelim) {
+        self.cursor_byte = self.word_end_pos(delim);
+    }
+
+    fn word_end_pos_from(&self, from: usize, delim: WordDelim) -> usize {
+        if from >= self.buf.len() {
             return self.buf.len();
         }
-        let cur_char = self.buf[self.cursor_byte..].chars().next().unwrap_or(' ');
+        let cur_char = self.buf[from..].chars().next().unwrap_or(' ');
         let cur_class = char_class_vim(cur_char, delim);
 
         let mut iter = self
             .buf
             .char_indices()
-            .skip_while(|(i, _)| *i <= self.cursor_byte)
+            .skip_while(|(i, _)| *i <= from)
             .peekable();
 
         let mut target_class = 0;
         let mut in_target_word = false;
-        let mut prev_pos = self.cursor_byte;
+        let mut prev_pos = from;
 
         if cur_class != 0
             && iter
@@ -330,22 +342,88 @@ impl TextBuffer {
         if in_target_word {
             prev_pos
         } else {
-            self.buf.len().saturating_sub(1)
+            self.last_char_byte_pos()
         }
     }
 
-    pub fn move_word_end(&mut self, delim: WordDelim) {
-        self.cursor_byte = self.word_end_pos(delim);
+    /// Compute the byte range for Vim `cw` / `cW` (including counts like `2cw`).
+    ///
+    /// Unlike `dw`, `cw` stops at the end of the current word without consuming
+    /// trailing whitespace, and on a single-character word (or the last character
+    /// of a word) it changes only that character instead of jumping to the next word.
+    pub fn change_word_range(
+        &self,
+        delim: WordDelim,
+        count: usize,
+    ) -> Option<std::ops::Range<usize>> {
+        if count == 0 || self.cursor_byte >= self.buf.len() {
+            return None;
+        }
+        let start = self.cursor_byte;
+        let first_char = self.buf[start..].chars().next()?;
+        let first_class = char_class_vim(first_char, delim);
+
+        if first_class == 0 {
+            let mut ws_end = start;
+            for (i, c) in self.buf[start..].char_indices() {
+                if char_class_vim(c, delim) == 0 {
+                    ws_end = start + i + c.len_utf8();
+                } else {
+                    break;
+                }
+            }
+            if count == 1 || ws_end >= self.buf.len() {
+                return Some(start..ws_end);
+            }
+            // Remaining count - 1 words starting at `ws_end`.
+            let next_char = self.buf[ws_end..].chars().next()?;
+            let next_class = char_class_vim(next_char, delim);
+            let mut last_pos = ws_end;
+            for (i, c) in self.buf[ws_end..].char_indices() {
+                if char_class_vim(c, delim) == next_class {
+                    last_pos = ws_end + i;
+                } else {
+                    break;
+                }
+            }
+            for _ in 2..count {
+                last_pos = self.word_end_pos_from(last_pos, delim);
+            }
+            let end = self.buf[last_pos..]
+                .chars()
+                .next()
+                .map_or(self.buf.len(), |c| last_pos + c.len_utf8());
+            return Some(start..end);
+        }
+
+        let mut last_pos = start;
+        for (i, c) in self.buf[start..].char_indices() {
+            if char_class_vim(c, delim) == first_class {
+                last_pos = start + i;
+            } else {
+                break;
+            }
+        }
+        for _ in 1..count {
+            last_pos = self.word_end_pos_from(last_pos, delim);
+        }
+        let end = self.buf[last_pos..]
+            .chars()
+            .next()
+            .map_or(self.buf.len(), |c| last_pos + c.len_utf8());
+        Some(start..end)
     }
 
     pub fn prev_word_end_pos(&self, delim: WordDelim) -> usize {
-        if self.cursor_byte == 0 {
+        if self.cursor_byte == 0 || self.buf.is_empty() {
             return 0;
         }
-        let cur_char = self.buf[self.cursor_byte.min(self.buf.len().saturating_sub(1))..]
-            .chars()
-            .next()
-            .unwrap_or(' ');
+        let clamped = if self.cursor_byte >= self.buf.len() {
+            self.last_char_byte_pos()
+        } else {
+            self.cursor_byte
+        };
+        let cur_char = self.buf[clamped..].chars().next().unwrap_or(' ');
         let cur_class = char_class_vim(cur_char, delim);
 
         let mut iter = self
@@ -488,15 +566,25 @@ impl TextBuffer {
     }
 
     pub fn till_char_forward_pos(&self, target: char) -> Option<usize> {
-        let found = self.find_char_forward_pos(target)?;
-        let prev = self.buf[..found]
-            .grapheme_indices(true)
-            .next_back()
-            .map(|(i, _)| i)?;
-        if prev >= self.cursor_byte {
-            Some(prev)
-        } else {
-            None
+        let line_end = self.line_end_pos();
+        if self.cursor_byte >= line_end {
+            return None;
+        }
+        let mut search_from = self.cursor_byte;
+        loop {
+            let found = self.buf[search_from..line_end]
+                .char_indices()
+                .skip(1)
+                .find(|(_, c)| *c == target)
+                .map(|(i, _)| search_from + i)?;
+            let prev = self.buf[..found]
+                .grapheme_indices(true)
+                .next_back()
+                .map(|(i, _)| i)?;
+            if prev > self.cursor_byte {
+                return Some(prev);
+            }
+            search_from = found;
         }
     }
 
@@ -510,15 +598,25 @@ impl TextBuffer {
     }
 
     pub fn till_char_backward_pos(&self, target: char) -> Option<usize> {
-        let found = self.find_char_backward_pos(target)?;
-        let next = self.buf[found..]
-            .grapheme_indices(true)
-            .nth(1)
-            .map(|(i, _)| found + i)?;
-        if next <= self.cursor_byte {
-            Some(next)
-        } else {
-            None
+        let line_start = self.line_start_pos();
+        if self.cursor_byte <= line_start {
+            return None;
+        }
+        let mut search_end = self.cursor_byte;
+        loop {
+            let found = self.buf[line_start..search_end]
+                .char_indices()
+                .rev()
+                .find(|(_, c)| *c == target)
+                .map(|(i, _)| line_start + i)?;
+            let next = self.buf[found..]
+                .grapheme_indices(true)
+                .nth(1)
+                .map(|(i, _)| found + i)?;
+            if next < self.cursor_byte {
+                return Some(next);
+            }
+            search_end = found;
         }
     }
 
@@ -544,23 +642,14 @@ impl TextBuffer {
             None
         };
 
-        let start_pos = if let Some(c) = self.buf[self.cursor_byte..].chars().next() {
-            if find_pair(c).is_some() {
-                self.cursor_byte
-            } else {
-                let line_end = self.line_end_pos();
-                self.buf[self.cursor_byte..line_end]
-                    .char_indices()
-                    .find_map(|(i, c)| {
-                        if find_pair(c).is_some() {
-                            Some(self.cursor_byte + i)
-                        } else {
-                            None
-                        }
-                    })?
-            }
+        let c = self.buf[self.cursor_byte..].chars().next()?;
+        let start_pos = if find_pair(c).is_some() {
+            self.cursor_byte
         } else {
-            return None;
+            let line_end = self.line_end_pos();
+            self.buf[self.cursor_byte..line_end]
+                .char_indices()
+                .find_map(|(i, c)| find_pair(c).map(|_| self.cursor_byte + i))?
         };
 
         let c = self.buf[start_pos..].chars().next()?;
@@ -580,7 +669,8 @@ impl TextBuffer {
             }
         } else {
             let mut depth = 0;
-            for (i, ch) in self.buf[..=start_pos].char_indices().rev() {
+            let end_incl = start_pos + c.len_utf8();
+            for (i, ch) in self.buf[..end_incl].char_indices().rev() {
                 if ch == close {
                     depth += 1;
                 } else if ch == open {
@@ -611,15 +701,17 @@ impl TextBuffer {
         if self.buf.is_empty() {
             return None;
         }
-        let cur = self.cursor_byte.min(self.buf.len().saturating_sub(1));
-        let cur_char = self.buf[cur..].chars().next().unwrap_or(' ');
+        let cur = if self.cursor_byte >= self.buf.len() {
+            self.last_char_byte_pos()
+        } else {
+            self.cursor_byte
+        };
+        let cur_char = self.buf[cur..].chars().next()?;
         let cls = char_class_vim(cur_char, delim);
-        if cls == 0 && inner {
-            return None;
-        }
 
         let mut start = cur;
-        for (i, c) in self.buf[..=cur].char_indices().rev() {
+        let cur_end = cur + cur_char.len_utf8();
+        for (i, c) in self.buf[..cur_end].char_indices().rev() {
             if char_class_vim(c, delim) == cls {
                 start = i;
             } else {
@@ -637,11 +729,40 @@ impl TextBuffer {
         }
 
         if !inner {
-            for (i, c) in self.buf[end..].char_indices() {
-                if c.is_whitespace() {
-                    end = end + i + c.len_utf8();
+            if cls == 0 {
+                // On whitespace: `aw` includes the following word.
+                let ws_end = end;
+                if let Some(next_c) = self.buf[ws_end..].chars().next() {
+                    let next_cls = char_class_vim(next_c, delim);
+                    for (i, c) in self.buf[ws_end..].char_indices() {
+                        if char_class_vim(c, delim) == next_cls {
+                            end = ws_end + i + c.len_utf8();
+                        } else {
+                            break;
+                        }
+                    }
+                }
+            } else {
+                let word_end = end;
+                let mut trailing_end = word_end;
+                for (i, c) in self.buf[word_end..].char_indices() {
+                    if c.is_whitespace() && c != '\n' {
+                        trailing_end = word_end + i + c.len_utf8();
+                    } else {
+                        break;
+                    }
+                }
+                if trailing_end > word_end {
+                    end = trailing_end;
                 } else {
-                    break;
+                    // No trailing whitespace: include leading whitespace on the same line.
+                    for (i, c) in self.buf[..start].char_indices().rev() {
+                        if c.is_whitespace() && c != '\n' {
+                            start = i;
+                        } else {
+                            break;
+                        }
+                    }
                 }
             }
         }
@@ -695,11 +816,23 @@ impl TextBuffer {
         close: char,
         inner: bool,
     ) -> Option<std::ops::Range<usize>> {
+        if self.buf.is_empty() {
+            return None;
+        }
+        let cur = if self.cursor_byte >= self.buf.len() {
+            self.last_char_byte_pos()
+        } else {
+            self.cursor_byte
+        };
+        let cur_end = self.buf[cur..]
+            .chars()
+            .next()
+            .map_or(cur, |c| cur + c.len_utf8());
+
         let mut depth = 0;
         let mut open_idx = None;
-        let search_limit = self.cursor_byte.min(self.buf.len().saturating_sub(1));
-        for (i, c) in self.buf[..=search_limit].char_indices().rev() {
-            if c == close && i != self.cursor_byte {
+        for (i, c) in self.buf[..cur_end].char_indices().rev() {
+            if c == close && i != cur {
                 depth -= 1;
             } else if c == open {
                 if depth == 0 {
@@ -709,7 +842,17 @@ impl TextBuffer {
                 depth += 1;
             }
         }
-        let open_pos = open_idx?;
+        // If not inside brackets, look forward on the current line (standard Vim behavior).
+        let open_pos = match open_idx {
+            Some(pos) => pos,
+            None => {
+                let line_end = self.line_end_pos();
+                self.buf[cur..line_end]
+                    .char_indices()
+                    .find(|(_, c)| *c == open)
+                    .map(|(i, _)| cur + i)?
+            }
+        };
         let mut depth = 0;
         let mut close_idx = None;
         for (i, c) in self.buf[open_pos..].char_indices() {
@@ -1191,5 +1334,128 @@ mod test_movement {
             .text_object_brackets_range('(', ')', true)
             .unwrap();
         assert_eq!(&tb_inside_paren.buf[inner_p], "arg1, arg2");
+    }
+
+    #[test]
+    fn test_vim_utf8_and_empty_buffer_safety() {
+        // Empty buffer must not panic on text objects or word motions.
+        let mut empty = TextBuffer::new("");
+        assert_eq!(empty.text_object_brackets_range('(', ')', true), None);
+        assert_eq!(
+            empty.text_object_word_range(true, WordDelim::FineGrained),
+            None
+        );
+        assert_eq!(empty.word_end_pos(WordDelim::FineGrained), 0);
+        assert_eq!(empty.prev_word_end_pos(WordDelim::FineGrained), 0);
+        empty.move_word_end(WordDelim::FineGrained);
+        assert_eq!(empty.cursor_byte, 0);
+
+        // Multi-byte UTF-8 at end of buffer must stay on char boundaries.
+        let tb = TextBuffer::new("echo café 🚀");
+        assert!(
+            tb.buf
+                .is_char_boundary(tb.word_end_pos(WordDelim::FineGrained))
+        );
+        assert!(
+            tb.buf
+                .is_char_boundary(tb.prev_word_end_pos(WordDelim::FineGrained))
+        );
+        let r = tb
+            .text_object_word_range(true, WordDelim::FineGrained)
+            .unwrap();
+        assert_eq!(&tb.buf[r], "🚀");
+
+        let tb_parens = TextBuffer::new("(café)");
+        let tb_on_e = TextBuffer {
+            buf: tb_parens.buf.clone(),
+            cursor_byte: "(".len() + "caf".len(), // on 'é' (2-byte UTF-8)
+            selection_byte: None,
+            undo_redo: tb_parens.undo_redo,
+        };
+        let inner = tb_on_e.text_object_brackets_range('(', ')', true).unwrap();
+        assert_eq!(&tb_on_e.buf[inner], "café");
+        let word = tb_on_e
+            .text_object_word_range(true, WordDelim::FineGrained)
+            .unwrap();
+        assert_eq!(&tb_on_e.buf[word], "café");
+    }
+
+    #[test]
+    fn test_text_object_around_word_multiple_spaces_and_trailing_word() {
+        let mut tb = TextBuffer::new("foo   bar");
+        tb.cursor_byte = 0;
+        let aw_first = tb
+            .text_object_word_range(false, WordDelim::FineGrained)
+            .unwrap();
+        assert_eq!(&tb.buf[aw_first], "foo   ");
+
+        // On last word (no trailing spaces), `aw` includes leading spaces.
+        tb.cursor_byte = 6;
+        let aw_last = tb
+            .text_object_word_range(false, WordDelim::FineGrained)
+            .unwrap();
+        assert_eq!(&tb.buf[aw_last], "   bar");
+
+        // `iW` / `aW` treat punctuation as part of the WORD.
+        let mut tb2 = TextBuffer::new("echo foo-bar.baz  next");
+        tb2.cursor_byte = 6;
+        let big_iw = tb2
+            .text_object_word_range(true, WordDelim::WhiteSpace)
+            .unwrap();
+        assert_eq!(&tb2.buf[big_iw], "foo-bar.baz");
+        let big_aw = tb2
+            .text_object_word_range(false, WordDelim::WhiteSpace)
+            .unwrap();
+        assert_eq!(&tb2.buf[big_aw], "foo-bar.baz  ");
+    }
+
+    #[test]
+    fn test_text_object_brackets_seeks_forward_on_line() {
+        let mut tb = TextBuffer::new("echo (hello world)");
+        tb.cursor_byte = 0;
+        let inner = tb.text_object_brackets_range('(', ')', true).unwrap();
+        assert_eq!(&tb.buf[inner], "hello world");
+    }
+
+    #[test]
+    fn test_till_char_advances_on_repeat() {
+        let mut tb = TextBuffer::new("ababa");
+        tb.cursor_byte = 0;
+        assert!(tb.till_char_forward('a'));
+        assert_eq!(tb.cursor_byte, 1);
+        // Repeating `ta` must advance to the next 'a', not stay stuck at 1.
+        assert!(tb.till_char_forward('a'));
+        assert_eq!(tb.cursor_byte, 3);
+        assert!(!tb.till_char_forward('a'));
+    }
+
+    #[test]
+    fn test_change_word_range() {
+        // Single-char word: `cw` must only change 'a', not "a b".
+        let mut tb = TextBuffer::new("a b c");
+        tb.cursor_byte = 0;
+        let r = tb.change_word_range(WordDelim::FineGrained, 1).unwrap();
+        assert_eq!(&tb.buf[r], "a");
+
+        // Count `2cw` changes two words without trailing space.
+        let r2 = tb.change_word_range(WordDelim::FineGrained, 2).unwrap();
+        assert_eq!(&tb.buf[r2], "a b");
+
+        // End of a multi-char word: `cw` changes only the last char.
+        let mut tb2 = TextBuffer::new("foo bar");
+        tb2.cursor_byte = 2; // on second 'o'
+        let r_last = tb2.change_word_range(WordDelim::FineGrained, 1).unwrap();
+        assert_eq!(&tb2.buf[r_last], "o");
+
+        // On whitespace: `cw` changes the whitespace run.
+        tb2.cursor_byte = 3;
+        let r_ws = tb2.change_word_range(WordDelim::FineGrained, 1).unwrap();
+        assert_eq!(&tb2.buf[r_ws], " ");
+
+        // `cW` spans punctuation.
+        let mut tb3 = TextBuffer::new("foo,bar baz");
+        tb3.cursor_byte = 0;
+        let r_big = tb3.change_word_range(WordDelim::WhiteSpace, 1).unwrap();
+        assert_eq!(&tb3.buf[r_big], "foo,bar");
     }
 }

@@ -282,6 +282,14 @@ pub enum KeyEventAction {
     VimRepeatFindReverse,
     #[strum(message = "Repeat the last change")]
     VimDotRepeat,
+    #[strum(message = "Move cursor left in Vim mode (respecting count)")]
+    VimMoveLeft,
+    #[strum(message = "Move cursor right in Vim mode (respecting count)")]
+    VimMoveRight,
+    #[strum(message = "Move cursor up one line in Vim mode (respecting count)")]
+    VimMoveLineUp,
+    #[strum(message = "Move cursor down one line in Vim mode (respecting count)")]
+    VimMoveLineDown,
     #[strum(message = "Move cursor to the matching bracket pair")]
     VimMoveMatchingPair,
     #[strum(message = "Move cursor to the first non-whitespace character on the line")]
@@ -362,10 +370,28 @@ pub enum KeyEventAction {
     VimChangeToStartOfLine,
     #[strum(message = "Yank to start of line")]
     VimYankToStartOfLine,
+    #[strum(message = "Apply pending Vim operator to next whitespace-delimited word")]
+    VimOperatorBigWordForward,
+    #[strum(message = "Apply pending Vim operator to previous whitespace-delimited word")]
+    VimOperatorBigWordBackward,
+    #[strum(message = "Apply pending Vim operator to end of whitespace-delimited word")]
+    VimOperatorBigWordEnd,
+    #[strum(message = "Apply pending Vim operator to characters to the left")]
+    VimOperatorLeft,
+    #[strum(message = "Apply pending Vim operator to characters to the right")]
+    VimOperatorRight,
+    #[strum(message = "Apply pending Vim operator to first non-whitespace character of line")]
+    VimOperatorFirstNonBlank,
+    #[strum(message = "Apply pending Vim operator to matching bracket pair")]
+    VimOperatorMatchingPair,
     #[strum(message = "Execute operator on inner word text object")]
     VimExecuteTextObjectInnerWord,
     #[strum(message = "Execute operator on around word text object")]
     VimExecuteTextObjectAroundWord,
+    #[strum(message = "Execute operator on inner whitespace-delimited word text object")]
+    VimExecuteTextObjectInnerBigWord,
+    #[strum(message = "Execute operator on around whitespace-delimited word text object")]
+    VimExecuteTextObjectAroundBigWord,
     #[strum(message = "Execute operator on inner double quote text object")]
     VimExecuteTextObjectInnerDoubleQuote,
     #[strum(message = "Execute operator on around double quote text object")]
@@ -1161,58 +1187,65 @@ impl KeyEventAction {
                 app.vim_state.enter_normal_mode(&mut app.buffer);
             }
             KeyEventAction::VimEnterInsertMode => {
-                app.vim_state.enter_insert_mode();
+                app.vim_state.enter_insert_mode(&mut app.buffer);
             }
             KeyEventAction::VimEnterInsertAppend => {
-                if !app.buffer.is_cursor_at_end() {
+                if app.buffer.cursor_byte_pos() < app.buffer.line_end_pos() {
                     app.buffer.move_right();
                 }
-                app.vim_state.enter_insert_mode();
+                app.vim_state.enter_insert_mode(&mut app.buffer);
             }
             KeyEventAction::VimEnterInsertStartOfLine => {
                 app.buffer.move_first_non_whitespace();
-                app.vim_state.enter_insert_mode();
+                app.vim_state.enter_insert_mode(&mut app.buffer);
             }
             KeyEventAction::VimEnterInsertEndOfLine => {
                 app.buffer.move_end_of_line();
-                app.vim_state.enter_insert_mode();
+                app.vim_state.enter_insert_mode(&mut app.buffer);
             }
             KeyEventAction::VimEnterInsertOpenBelow => {
                 app.buffer.move_end_of_line();
                 app.buffer.insert_newline();
-                app.vim_state.enter_insert_mode();
+                app.vim_state.enter_insert_mode(&mut app.buffer);
             }
             KeyEventAction::VimEnterInsertOpenAbove => {
                 app.buffer.move_start_of_line();
                 let old_pos = app.buffer.cursor_byte_pos();
                 app.buffer.insert_newline();
                 app.buffer.try_move_cursor_to_byte_pos(old_pos, false);
-                app.vim_state.enter_insert_mode();
+                app.vim_state.enter_insert_mode(&mut app.buffer);
             }
             KeyEventAction::VimEnterVisualMode => {
-                app.vim_state.enter_visual_mode(&mut app.buffer, false);
+                if app.vim_state.mode == VimMode::Visual {
+                    app.vim_state.enter_normal_mode(&mut app.buffer);
+                } else {
+                    app.vim_state.enter_visual_mode(&mut app.buffer, false);
+                }
             }
             KeyEventAction::VimEnterVisualLineMode => {
-                app.vim_state.enter_visual_mode(&mut app.buffer, true);
-                let start = app.buffer.line_start_pos();
-                let end = app.buffer.line_end_pos();
-                app.buffer.set_selection_range(start..end, false);
+                if app.vim_state.mode == VimMode::VisualLine {
+                    app.vim_state.enter_normal_mode(&mut app.buffer);
+                } else {
+                    app.vim_state.enter_visual_mode(&mut app.buffer, true);
+                    let start = app.buffer.line_start_pos();
+                    let end = app.buffer.line_end_pos();
+                    app.buffer.set_selection_range(start..end, false);
+                }
             }
             KeyEventAction::VimSubstituteChar => {
                 let count = app.vim_state.get_effective_count();
-                for _ in 0..count {
-                    if let Some(c) = app.buffer.delete_char_at_cursor() {
-                        app.sync_yank_to_clipboard(&c.to_string());
-                        app.vim_state.yank_register = Some((c.to_string(), false));
-                    }
+                let deleted = app.buffer.delete_chars_at_cursor(count);
+                if !deleted.is_empty() {
+                    app.sync_yank_to_clipboard(&deleted);
+                    app.vim_state.yank_register = Some((deleted, false));
                 }
-                app.vim_state.enter_insert_mode();
+                app.vim_state.enter_insert_mode(&mut app.buffer);
             }
             KeyEventAction::VimSubstituteLine => {
-                let del = app.buffer.delete_current_line();
+                let del = app.buffer.clear_current_line();
                 app.sync_yank_to_clipboard(&del);
                 app.vim_state.yank_register = Some((del, true));
-                app.vim_state.enter_insert_mode();
+                app.vim_state.enter_insert_mode(&mut app.buffer);
             }
             KeyEventAction::VimChangeToEndOfLine => {
                 let start = app.buffer.cursor_byte_pos();
@@ -1220,7 +1253,7 @@ impl KeyEventAction {
                 let del = app.buffer.delete_range(start..end);
                 app.sync_yank_to_clipboard(&del);
                 app.vim_state.yank_register = Some((del, false));
-                app.vim_state.enter_insert_mode();
+                app.vim_state.enter_insert_mode(&mut app.buffer);
             }
             KeyEventAction::VimDeleteToEndOfLine => {
                 let start = app.buffer.cursor_byte_pos();
@@ -1229,6 +1262,7 @@ impl KeyEventAction {
                 app.sync_yank_to_clipboard(&del);
                 app.vim_state.yank_register = Some((del, false));
                 app.vim_state.clear_pending();
+                app.buffer.clamp_cursor_to_normal_line_end();
             }
             KeyEventAction::VimYankToEndOfLine => {
                 let start = app.buffer.cursor_byte_pos();
@@ -1240,26 +1274,17 @@ impl KeyEventAction {
             }
             KeyEventAction::VimDeleteChar => {
                 let count = app.vim_state.get_effective_count();
-                let mut deleted_str = String::new();
-                for _ in 0..count {
-                    if let Some(c) = app.buffer.delete_char_at_cursor() {
-                        deleted_str.push(c);
-                    }
-                }
+                let deleted_str = app.buffer.delete_chars_at_cursor(count);
                 if !deleted_str.is_empty() {
                     app.sync_yank_to_clipboard(&deleted_str);
                     app.vim_state.yank_register = Some((deleted_str, false));
                 }
                 app.vim_state.clear_pending();
+                app.buffer.clamp_cursor_to_normal_line_end();
             }
             KeyEventAction::VimDeleteCharBefore => {
                 let count = app.vim_state.get_effective_count();
-                let mut deleted_str = String::new();
-                for _ in 0..count {
-                    if let Some(c) = app.buffer.delete_char_before_cursor() {
-                        deleted_str.push(c);
-                    }
-                }
+                let deleted_str = app.buffer.delete_chars_before_cursor(count);
                 if !deleted_str.is_empty() {
                     app.sync_yank_to_clipboard(&deleted_str);
                     app.vim_state.yank_register = Some((deleted_str, false));
@@ -1272,34 +1297,82 @@ impl KeyEventAction {
                     app.buffer.toggle_case_at_cursor();
                 }
                 app.vim_state.clear_pending();
+                app.buffer.clamp_cursor_to_normal_line_end();
             }
             KeyEventAction::VimPasteAfter => {
+                let count = app.vim_state.get_effective_count();
                 if let Some((ref text, linewise)) = app.vim_state.yank_register {
                     let text = text.clone();
-                    app.buffer.paste_str(&text, true, linewise);
+                    for _ in 0..count {
+                        app.buffer.paste_str(&text, true, linewise);
+                    }
                 }
                 app.vim_state.clear_pending();
             }
             KeyEventAction::VimPasteBefore => {
+                let count = app.vim_state.get_effective_count();
                 if let Some((ref text, linewise)) = app.vim_state.yank_register {
                     let text = text.clone();
-                    app.buffer.paste_str(&text, false, linewise);
+                    for _ in 0..count {
+                        app.buffer.paste_str(&text, false, linewise);
+                    }
                 }
                 app.vim_state.clear_pending();
             }
             KeyEventAction::VimRepeatFind => {
+                let count = app.vim_state.get_effective_count();
                 if let Some((kind, c)) = app.vim_state.last_find {
-                    app.execute_vim_find(kind, c, false);
+                    app.execute_vim_find(kind, c, false, count);
                 }
                 app.vim_state.clear_pending();
             }
             KeyEventAction::VimRepeatFindReverse => {
+                let count = app.vim_state.get_effective_count();
                 if let Some((kind, c)) = app.vim_state.last_find {
-                    app.execute_vim_find(kind, c, true);
+                    app.execute_vim_find(kind, c, true, count);
                 }
                 app.vim_state.clear_pending();
             }
             KeyEventAction::VimDotRepeat => {
+                app.vim_state.clear_pending();
+            }
+            KeyEventAction::VimMoveLeft => {
+                let count = app.vim_state.get_effective_count();
+                let line_start = app.buffer.line_start_pos();
+                for _ in 0..count {
+                    if app.buffer.cursor_byte_pos() > line_start {
+                        app.buffer.move_left();
+                    }
+                }
+                app.vim_state.clear_pending();
+            }
+            KeyEventAction::VimMoveRight => {
+                let count = app.vim_state.get_effective_count();
+                let line_end = app.buffer.line_end_pos();
+                for _ in 0..count {
+                    if app.buffer.cursor_byte_pos() < line_end {
+                        app.buffer.move_right();
+                    }
+                }
+                app.buffer.clamp_cursor_to_normal_line_end();
+                app.vim_state.clear_pending();
+            }
+            KeyEventAction::VimMoveLineUp => {
+                let count = app.vim_state.get_effective_count();
+                app.buffer.clear_selection();
+                for _ in 0..count {
+                    app.buffer.move_line_up();
+                }
+                app.buffer.clamp_cursor_to_normal_line_end();
+                app.vim_state.clear_pending();
+            }
+            KeyEventAction::VimMoveLineDown => {
+                let count = app.vim_state.get_effective_count();
+                app.buffer.clear_selection();
+                for _ in 0..count {
+                    app.buffer.move_line_down();
+                }
+                app.buffer.clamp_cursor_to_normal_line_end();
                 app.vim_state.clear_pending();
             }
             KeyEventAction::VimMoveMatchingPair => {
@@ -1362,7 +1435,11 @@ impl KeyEventAction {
                     } else {
                         &mut app.vim_state.count_accumulator
                     };
-                    *acc = Some(acc.unwrap_or(0) * 10 + d as usize);
+                    *acc = Some(
+                        acc.unwrap_or(0)
+                            .saturating_mul(10)
+                            .saturating_add(d as usize),
+                    );
                 }
             }
             KeyEventAction::VimSetDeleteOperator => {
@@ -1401,54 +1478,102 @@ impl KeyEventAction {
             KeyEventAction::VimExecuteReplaceChar => {
                 if let KeyCode::Char(c) = key.code {
                     let count = app.vim_state.get_effective_count();
-                    for _ in 0..count {
-                        app.buffer.replace_char_at_cursor(c);
-                    }
+                    app.buffer.replace_chars_at_cursor(c, count);
                 }
                 app.vim_state.clear_pending();
             }
             KeyEventAction::VimExecuteFindForward => {
                 if let KeyCode::Char(c) = key.code {
-                    app.vim_state.last_find = Some((VimPendingChar::FindForward, c));
-                    app.buffer.find_char_forward(c);
+                    if app.vim_state.pending_operator.is_some() {
+                        app.execute_vim_motion_operator(VimMotion::FindForward(c));
+                    } else {
+                        let count = app.vim_state.get_effective_count();
+                        app.vim_state.last_find = Some((VimPendingChar::FindForward, c));
+                        app.execute_vim_find(VimPendingChar::FindForward, c, false, count);
+                        app.vim_state.clear_pending();
+                    }
+                } else {
+                    app.vim_state.clear_pending();
                 }
-                app.vim_state.clear_pending();
             }
             KeyEventAction::VimExecuteFindBackward => {
                 if let KeyCode::Char(c) = key.code {
-                    app.vim_state.last_find = Some((VimPendingChar::FindBackward, c));
-                    app.buffer.find_char_backward(c);
+                    if app.vim_state.pending_operator.is_some() {
+                        app.execute_vim_motion_operator(VimMotion::FindBackward(c));
+                    } else {
+                        let count = app.vim_state.get_effective_count();
+                        app.vim_state.last_find = Some((VimPendingChar::FindBackward, c));
+                        app.execute_vim_find(VimPendingChar::FindBackward, c, false, count);
+                        app.vim_state.clear_pending();
+                    }
+                } else {
+                    app.vim_state.clear_pending();
                 }
-                app.vim_state.clear_pending();
             }
             KeyEventAction::VimExecuteTillForward => {
                 if let KeyCode::Char(c) = key.code {
-                    app.vim_state.last_find = Some((VimPendingChar::TillForward, c));
-                    app.buffer.till_char_forward(c);
+                    if app.vim_state.pending_operator.is_some() {
+                        app.execute_vim_motion_operator(VimMotion::TillForward(c));
+                    } else {
+                        let count = app.vim_state.get_effective_count();
+                        app.vim_state.last_find = Some((VimPendingChar::TillForward, c));
+                        app.execute_vim_find(VimPendingChar::TillForward, c, false, count);
+                        app.vim_state.clear_pending();
+                    }
+                } else {
+                    app.vim_state.clear_pending();
                 }
-                app.vim_state.clear_pending();
             }
             KeyEventAction::VimExecuteTillBackward => {
                 if let KeyCode::Char(c) = key.code {
-                    app.vim_state.last_find = Some((VimPendingChar::TillBackward, c));
-                    app.buffer.till_char_backward(c);
+                    if app.vim_state.pending_operator.is_some() {
+                        app.execute_vim_motion_operator(VimMotion::TillBackward(c));
+                    } else {
+                        let count = app.vim_state.get_effective_count();
+                        app.vim_state.last_find = Some((VimPendingChar::TillBackward, c));
+                        app.execute_vim_find(VimPendingChar::TillBackward, c, false, count);
+                        app.vim_state.clear_pending();
+                    }
+                } else {
+                    app.vim_state.clear_pending();
+                }
+            }
+            KeyEventAction::VimDeleteLine => {
+                let count = app.vim_state.get_effective_count();
+                let mut del = String::new();
+                for _ in 0..count {
+                    if app.buffer.buffer().is_empty() {
+                        break;
+                    }
+                    del.push_str(&app.buffer.delete_current_line());
+                }
+                if !del.is_empty() {
+                    app.sync_yank_to_clipboard(&del);
+                    app.vim_state.yank_register = Some((del, true));
                 }
                 app.vim_state.clear_pending();
             }
-            KeyEventAction::VimDeleteLine => {
-                let del = app.buffer.delete_current_line();
-                app.sync_yank_to_clipboard(&del);
-                app.vim_state.yank_register = Some((del, true));
-                app.vim_state.clear_pending();
-            }
             KeyEventAction::VimChangeLine => {
-                let del = app.buffer.delete_current_line();
+                let del = app.buffer.clear_current_line();
                 app.sync_yank_to_clipboard(&del);
                 app.vim_state.yank_register = Some((del, true));
-                app.vim_state.enter_insert_mode();
+                app.vim_state.enter_insert_mode(&mut app.buffer);
             }
             KeyEventAction::VimYankLine => {
-                let yk = app.buffer.yank_current_line();
+                let count = app.vim_state.get_effective_count();
+                let saved_cursor = app.buffer.cursor_byte_pos();
+                let mut yk = String::new();
+                for i in 0..count {
+                    yk.push_str(&app.buffer.yank_current_line());
+                    if i + 1 < count {
+                        let before = app.buffer.cursor_byte_pos();
+                        app.buffer.move_line_down();
+                        if app.buffer.cursor_byte_pos() == before {
+                            break;
+                        }
+                    }
+                }
+                app.buffer.try_move_cursor_to_byte_pos(saved_cursor, false);
                 app.sync_yank_to_clipboard(&yk);
                 app.vim_state.yank_register = Some((yk, true));
                 app.vim_state.clear_pending();
@@ -1489,6 +1614,27 @@ impl KeyEventAction {
             KeyEventAction::VimYankToStartOfLine => {
                 app.execute_vim_motion_operator(VimMotion::StartOfLine);
             }
+            KeyEventAction::VimOperatorBigWordForward => {
+                app.execute_vim_motion_operator(VimMotion::BigWordForward);
+            }
+            KeyEventAction::VimOperatorBigWordBackward => {
+                app.execute_vim_motion_operator(VimMotion::BigWordBackward);
+            }
+            KeyEventAction::VimOperatorBigWordEnd => {
+                app.execute_vim_motion_operator(VimMotion::BigWordEnd);
+            }
+            KeyEventAction::VimOperatorLeft => {
+                app.execute_vim_motion_operator(VimMotion::Left);
+            }
+            KeyEventAction::VimOperatorRight => {
+                app.execute_vim_motion_operator(VimMotion::Right);
+            }
+            KeyEventAction::VimOperatorFirstNonBlank => {
+                app.execute_vim_motion_operator(VimMotion::FirstNonBlank);
+            }
+            KeyEventAction::VimOperatorMatchingPair => {
+                app.execute_vim_motion_operator(VimMotion::MatchingPair);
+            }
             KeyEventAction::VimExecuteTextObjectInnerWord => {
                 let range = app
                     .buffer
@@ -1499,6 +1645,18 @@ impl KeyEventAction {
                 let range = app
                     .buffer
                     .text_object_word_range(false, WordDelim::FineGrained);
+                app.apply_operator_to_range(range);
+            }
+            KeyEventAction::VimExecuteTextObjectInnerBigWord => {
+                let range = app
+                    .buffer
+                    .text_object_word_range(true, WordDelim::WhiteSpace);
+                app.apply_operator_to_range(range);
+            }
+            KeyEventAction::VimExecuteTextObjectAroundBigWord => {
+                let range = app
+                    .buffer
+                    .text_object_word_range(false, WordDelim::WhiteSpace);
                 app.apply_operator_to_range(range);
             }
             KeyEventAction::VimExecuteTextObjectInnerDoubleQuote => {
@@ -1558,41 +1716,75 @@ impl KeyEventAction {
                 app.apply_operator_to_range(range);
             }
             KeyEventAction::VimVisualDelete => {
-                let range = app.buffer.selection_range();
+                let linewise = app.vim_state.mode == VimMode::VisualLine;
+                let range = app.buffer.selection_range().or_else(|| {
+                    let start = app.buffer.cursor_byte_pos();
+                    let end = app.buffer.right_move_pos();
+                    (start < end).then_some(start..end)
+                });
                 if let Some(r) = range {
                     let del = app.buffer.delete_range(r);
                     app.sync_yank_to_clipboard(&del);
-                    app.vim_state.yank_register = Some((del, false));
+                    app.vim_state.yank_register = Some((del, linewise));
                 }
                 app.vim_state.enter_normal_mode(&mut app.buffer);
+                app.buffer.clamp_cursor_to_normal_line_end();
             }
             KeyEventAction::VimVisualChange => {
-                let range = app.buffer.selection_range();
+                let linewise = app.vim_state.mode == VimMode::VisualLine;
+                let range = app.buffer.selection_range().or_else(|| {
+                    let start = app.buffer.cursor_byte_pos();
+                    let end = app.buffer.right_move_pos();
+                    (start < end).then_some(start..end)
+                });
                 if let Some(r) = range {
                     let del = app.buffer.delete_range(r);
                     app.sync_yank_to_clipboard(&del);
-                    app.vim_state.yank_register = Some((del, false));
+                    app.vim_state.yank_register = Some((del, linewise));
                 }
-                app.vim_state.enter_insert_mode();
+                app.vim_state.enter_insert_mode(&mut app.buffer);
             }
             KeyEventAction::VimVisualYank => {
-                let range = app.buffer.selection_range();
+                let linewise = app.vim_state.mode == VimMode::VisualLine;
+                let range = app.buffer.selection_range().or_else(|| {
+                    let start = app.buffer.cursor_byte_pos();
+                    let end = app.buffer.right_move_pos();
+                    (start < end).then_some(start..end)
+                });
                 if let Some(r) = range {
                     let yk = app.buffer.yank_range(r);
                     app.sync_yank_to_clipboard(&yk);
-                    app.vim_state.yank_register = Some((yk, false));
+                    app.vim_state.yank_register = Some((yk, linewise));
                 }
                 app.vim_state.enter_normal_mode(&mut app.buffer);
             }
             KeyEventAction::VimVisualToggleCase => {
-                app.buffer.toggle_case_selection();
+                if app.buffer.selection_range().is_some() {
+                    app.buffer.toggle_case_selection();
+                } else {
+                    app.buffer.toggle_case_at_cursor();
+                }
                 app.vim_state.enter_normal_mode(&mut app.buffer);
             }
             KeyEventAction::VimVisualLowercase => {
+                if app.buffer.selection_range().is_none() {
+                    let start = app.buffer.cursor_byte_pos();
+                    let end = app.buffer.right_move_pos();
+                    if start < end {
+                        app.buffer.set_selection_range(start..end, false);
+                    }
+                }
                 app.buffer.change_case_selection(false);
                 app.vim_state.enter_normal_mode(&mut app.buffer);
             }
             KeyEventAction::VimVisualUppercase => {
+                if app.buffer.selection_range().is_none() {
+                    let start = app.buffer.cursor_byte_pos();
+                    let end = app.buffer.right_move_pos();
+                    if start < end {
+                        app.buffer.set_selection_range(start..end, false);
+                    }
+                }
                 app.buffer.change_case_selection(true);
                 app.vim_state.enter_normal_mode(&mut app.buffer);
             }
@@ -2098,10 +2290,7 @@ impl Binding {
 
     pub fn matches(&self, key: KeyEvent) -> bool {
         self.key_events.iter().any(|k| match k {
-            KeyEventMatch::Exact(action_binding) => {
-                keycodes_match(action_binding.code, key.code)
-                    && key.modifiers == action_binding.modifiers
-            }
+            KeyEventMatch::Exact(action_binding) => exact_key_matches(*action_binding, key),
             KeyEventMatch::AnyCharAndMods(mods) => {
                 matches!(key.code, KeyCode::Char(_)) && key.modifiers == *mods
             }
@@ -2188,10 +2377,35 @@ fn unescape_string(s: &str) -> String {
     result
 }
 
-fn keycodes_match(a: KeyCode, b: KeyCode) -> bool {
-    match (a, b) {
-        (KeyCode::Char(a), KeyCode::Char(b)) => a.eq_ignore_ascii_case(&b),
-        _ => a == b,
+fn canonicalize_exact_key(event: KeyEvent) -> KeyEvent {
+    match event.code {
+        KeyCode::Char(c) if c.is_ascii_alphabetic() => {
+            let mods = if c.is_ascii_uppercase() && event.modifiers.is_empty() {
+                KeyModifiers::SHIFT
+            } else {
+                event.modifiers
+            };
+            KeyEvent::new(KeyCode::Char(c.to_ascii_lowercase()), mods)
+        }
+        _ => event,
+    }
+}
+
+fn exact_key_matches(binding: KeyEvent, event: KeyEvent) -> bool {
+    match (binding.code, event.code) {
+        (KeyCode::Char(bc), KeyCode::Char(ec)) => {
+            if bc.is_ascii_alphabetic() {
+                canonicalize_exact_key(binding) == canonicalize_exact_key(event)
+            } else if bc.is_ascii_punctuation() && binding.modifiers.is_empty() {
+                // Shifted punctuation (e.g. '$', '^', '%', '~', '"', '(', '{', '?')
+                // arrives with empty modifiers on legacy terminals and SHIFT on
+                // Kitty-protocol terminals.
+                bc == ec && (event.modifiers.is_empty() || event.modifiers == KeyModifiers::SHIFT)
+            } else {
+                bc == ec && event.modifiers == binding.modifiers
+            }
+        }
+        _ => binding.code == event.code && binding.modifiers == event.modifiers,
     }
 }
 
@@ -2700,6 +2914,12 @@ pub static DEFAULT_BINDINGS: LazyLock<Vec<Binding>> = LazyLock::new(|| {
     use KeyCode as KC;
     use KeyModifiers as M;
     vec![
+        // --- RightClickMenuOpen bindings ---
+        Binding::new(
+            &[KC::Escape.into()],
+            ContextVar::RightClickMenuOpen.into(),
+            &[KeyEventAction::DismissRightClickMenu],
+        ),
         // =====================================================================
         // --- Vim Mode Bindings -----------------------------------------------
         // =====================================================================
@@ -2721,7 +2941,10 @@ pub static DEFAULT_BINDINGS: LazyLock<Vec<Binding>> = LazyLock::new(|| {
             &[KeyEventAction::VimClearPendingState],
         ),
         Binding::new(
-            &[KeyEventMatch::AnyCharAndMods(KeyModifiers::empty())],
+            &[
+                KeyEventMatch::AnyCharAndMods(M::empty()),
+                KeyEventMatch::AnyCharAndMods(M::SHIFT),
+            ],
             ContextVar::VimReplacePending.into(),
             &[KeyEventAction::VimExecuteReplaceChar],
         ),
@@ -2736,7 +2959,10 @@ pub static DEFAULT_BINDINGS: LazyLock<Vec<Binding>> = LazyLock::new(|| {
             &[KeyEventAction::VimClearPendingState],
         ),
         Binding::new(
-            &[KeyEventMatch::AnyCharAndMods(KeyModifiers::empty())],
+            &[
+                KeyEventMatch::AnyCharAndMods(M::empty()),
+                KeyEventMatch::AnyCharAndMods(M::SHIFT),
+            ],
             ContextVar::VimFindForwardPending.into(),
             &[KeyEventAction::VimExecuteFindForward],
         ),
@@ -2750,7 +2976,10 @@ pub static DEFAULT_BINDINGS: LazyLock<Vec<Binding>> = LazyLock::new(|| {
             &[KeyEventAction::VimClearPendingState],
         ),
         Binding::new(
-            &[KeyEventMatch::AnyCharAndMods(KeyModifiers::empty())],
+            &[
+                KeyEventMatch::AnyCharAndMods(M::empty()),
+                KeyEventMatch::AnyCharAndMods(M::SHIFT),
+            ],
             ContextVar::VimFindBackwardPending.into(),
             &[KeyEventAction::VimExecuteFindBackward],
         ),
@@ -2764,7 +2993,10 @@ pub static DEFAULT_BINDINGS: LazyLock<Vec<Binding>> = LazyLock::new(|| {
             &[KeyEventAction::VimClearPendingState],
         ),
         Binding::new(
-            &[KeyEventMatch::AnyCharAndMods(KeyModifiers::empty())],
+            &[
+                KeyEventMatch::AnyCharAndMods(M::empty()),
+                KeyEventMatch::AnyCharAndMods(M::SHIFT),
+            ],
             ContextVar::VimTillForwardPending.into(),
             &[KeyEventAction::VimExecuteTillForward],
         ),
@@ -2778,7 +3010,10 @@ pub static DEFAULT_BINDINGS: LazyLock<Vec<Binding>> = LazyLock::new(|| {
             &[KeyEventAction::VimClearPendingState],
         ),
         Binding::new(
-            &[KeyEventMatch::AnyCharAndMods(KeyModifiers::empty())],
+            &[
+                KeyEventMatch::AnyCharAndMods(M::empty()),
+                KeyEventMatch::AnyCharAndMods(M::SHIFT),
+            ],
             ContextVar::VimTillBackwardPending.into(),
             &[KeyEventAction::VimExecuteTillBackward],
         ),
@@ -2802,14 +3037,24 @@ pub static DEFAULT_BINDINGS: LazyLock<Vec<Binding>> = LazyLock::new(|| {
             &[KeyEventAction::VimClearPendingState],
         ),
         Binding::new(
-            &[KC::Char('w').into(), KC::Char('W').into()],
+            &[KC::Char('w').into()],
             ContextVar::VimTextObjectInnerPending.into(),
             &[KeyEventAction::VimExecuteTextObjectInnerWord],
         ),
         Binding::new(
-            &[KC::Char('w').into(), KC::Char('W').into()],
+            &[M::SHIFT + KC::Char('w').into()],
+            ContextVar::VimTextObjectInnerPending.into(),
+            &[KeyEventAction::VimExecuteTextObjectInnerBigWord],
+        ),
+        Binding::new(
+            &[KC::Char('w').into()],
             ContextVar::VimTextObjectAroundPending.into(),
             &[KeyEventAction::VimExecuteTextObjectAroundWord],
+        ),
+        Binding::new(
+            &[M::SHIFT + KC::Char('w').into()],
+            ContextVar::VimTextObjectAroundPending.into(),
+            &[KeyEventAction::VimExecuteTextObjectAroundBigWord],
         ),
         Binding::new(
             &[KC::Char('"').into()],
@@ -2873,7 +3118,7 @@ pub static DEFAULT_BINDINGS: LazyLock<Vec<Binding>> = LazyLock::new(|| {
             &[
                 KC::Char('{').into(),
                 KC::Char('}').into(),
-                KC::Char('B').into(),
+                M::SHIFT + KC::Char('b').into(),
             ],
             ContextVar::VimTextObjectInnerPending.into(),
             &[KeyEventAction::VimExecuteTextObjectInnerBrace],
@@ -2882,7 +3127,7 @@ pub static DEFAULT_BINDINGS: LazyLock<Vec<Binding>> = LazyLock::new(|| {
             &[
                 KC::Char('{').into(),
                 KC::Char('}').into(),
-                KC::Char('B').into(),
+                M::SHIFT + KC::Char('b').into(),
             ],
             ContextVar::VimTextObjectAroundPending.into(),
             &[KeyEventAction::VimExecuteTextObjectAroundBrace],
@@ -2897,7 +3142,7 @@ pub static DEFAULT_BINDINGS: LazyLock<Vec<Binding>> = LazyLock::new(|| {
             ContextVar::VimTextObjectAroundPending.into(),
             &[KeyEventAction::VimExecuteTextObjectAroundAngle],
         ),
-        // --- Vim Delete Pending (dd, dw, db, de, d0, d$, etc.) ---
+        // --- Vim Delete Pending (dd, dw, dW, db, de, d0, d^, d$, d%, df, etc.) ---
         Binding::new(
             &[
                 KC::Escape.into(),
@@ -2913,14 +3158,24 @@ pub static DEFAULT_BINDINGS: LazyLock<Vec<Binding>> = LazyLock::new(|| {
             &[KeyEventAction::VimDeleteLine],
         ),
         Binding::new(
+            &[KC::Char('h').into(), KC::Left.into()],
+            ContextVar::VimDeletePending.into(),
+            &[KeyEventAction::VimOperatorLeft],
+        ),
+        Binding::new(
+            &[KC::Char('l').into(), KC::Right.into()],
+            ContextVar::VimDeletePending.into(),
+            &[KeyEventAction::VimOperatorRight],
+        ),
+        Binding::new(
             &[KC::Char('w').into()],
             ContextVar::VimDeletePending.into(),
             &[KeyEventAction::VimDeleteWordForward],
         ),
         Binding::new(
-            &[KC::Char('W').into()],
+            &[M::SHIFT + KC::Char('w').into()],
             ContextVar::VimDeletePending.into(),
-            &[KeyEventAction::VimDeleteWordForward],
+            &[KeyEventAction::VimOperatorBigWordForward],
         ),
         Binding::new(
             &[KC::Char('b').into()],
@@ -2928,9 +3183,9 @@ pub static DEFAULT_BINDINGS: LazyLock<Vec<Binding>> = LazyLock::new(|| {
             &[KeyEventAction::VimDeleteWordBackward],
         ),
         Binding::new(
-            &[KC::Char('B').into()],
+            &[M::SHIFT + KC::Char('b').into()],
             ContextVar::VimDeletePending.into(),
-            &[KeyEventAction::VimDeleteWordBackward],
+            &[KeyEventAction::VimOperatorBigWordBackward],
         ),
         Binding::new(
             &[KC::Char('e').into()],
@@ -2938,9 +3193,14 @@ pub static DEFAULT_BINDINGS: LazyLock<Vec<Binding>> = LazyLock::new(|| {
             &[KeyEventAction::VimDeleteWordEnd],
         ),
         Binding::new(
-            &[KC::Char('E').into()],
+            &[M::SHIFT + KC::Char('e').into()],
             ContextVar::VimDeletePending.into(),
-            &[KeyEventAction::VimDeleteWordEnd],
+            &[KeyEventAction::VimOperatorBigWordEnd],
+        ),
+        Binding::new(
+            &[KC::Char('0').into()],
+            ContextVar::VimDeletePending + ContextVar::VimCountPending,
+            &[KeyEventAction::VimDigit],
         ),
         Binding::new(
             &[KC::Char('0').into(), KC::Home.into()],
@@ -2950,12 +3210,37 @@ pub static DEFAULT_BINDINGS: LazyLock<Vec<Binding>> = LazyLock::new(|| {
         Binding::new(
             &[KC::Char('^').into()],
             ContextVar::VimDeletePending.into(),
-            &[KeyEventAction::VimDeleteToStartOfLine],
+            &[KeyEventAction::VimOperatorFirstNonBlank],
         ),
         Binding::new(
             &[KC::Char('$').into(), KC::End.into()],
             ContextVar::VimDeletePending.into(),
             &[KeyEventAction::VimDeleteToEndOfLine],
+        ),
+        Binding::new(
+            &[KC::Char('%').into()],
+            ContextVar::VimDeletePending.into(),
+            &[KeyEventAction::VimOperatorMatchingPair],
+        ),
+        Binding::new(
+            &[KC::Char('f').into()],
+            ContextVar::VimDeletePending.into(),
+            &[KeyEventAction::VimSetFindForwardPending],
+        ),
+        Binding::new(
+            &[M::SHIFT + KC::Char('f').into()],
+            ContextVar::VimDeletePending.into(),
+            &[KeyEventAction::VimSetFindBackwardPending],
+        ),
+        Binding::new(
+            &[KC::Char('t').into()],
+            ContextVar::VimDeletePending.into(),
+            &[KeyEventAction::VimSetTillForwardPending],
+        ),
+        Binding::new(
+            &[M::SHIFT + KC::Char('t').into()],
+            ContextVar::VimDeletePending.into(),
+            &[KeyEventAction::VimSetTillBackwardPending],
         ),
         Binding::new(
             &[KC::Char('i').into()],
@@ -2982,7 +3267,7 @@ pub static DEFAULT_BINDINGS: LazyLock<Vec<Binding>> = LazyLock::new(|| {
             ContextVar::VimDeletePending.into(),
             &[KeyEventAction::VimDigit],
         ),
-        // --- Vim Change Pending (cc, cw, cb, ce, c0, c$, etc.) ---
+        // --- Vim Change Pending (cc, cw, cW, cb, ce, c0, c^, c$, c%, cf, etc.) ---
         Binding::new(
             &[
                 KC::Escape.into(),
@@ -2998,14 +3283,24 @@ pub static DEFAULT_BINDINGS: LazyLock<Vec<Binding>> = LazyLock::new(|| {
             &[KeyEventAction::VimChangeLine],
         ),
         Binding::new(
+            &[KC::Char('h').into(), KC::Left.into()],
+            ContextVar::VimChangePending.into(),
+            &[KeyEventAction::VimOperatorLeft],
+        ),
+        Binding::new(
+            &[KC::Char('l').into(), KC::Right.into()],
+            ContextVar::VimChangePending.into(),
+            &[KeyEventAction::VimOperatorRight],
+        ),
+        Binding::new(
             &[KC::Char('w').into()],
             ContextVar::VimChangePending.into(),
             &[KeyEventAction::VimChangeWordForward],
         ),
         Binding::new(
-            &[KC::Char('W').into()],
+            &[M::SHIFT + KC::Char('w').into()],
             ContextVar::VimChangePending.into(),
-            &[KeyEventAction::VimChangeWordForward],
+            &[KeyEventAction::VimOperatorBigWordForward],
         ),
         Binding::new(
             &[KC::Char('b').into()],
@@ -3013,9 +3308,9 @@ pub static DEFAULT_BINDINGS: LazyLock<Vec<Binding>> = LazyLock::new(|| {
             &[KeyEventAction::VimChangeWordBackward],
         ),
         Binding::new(
-            &[KC::Char('B').into()],
+            &[M::SHIFT + KC::Char('b').into()],
             ContextVar::VimChangePending.into(),
-            &[KeyEventAction::VimChangeWordBackward],
+            &[KeyEventAction::VimOperatorBigWordBackward],
         ),
         Binding::new(
             &[KC::Char('e').into()],
@@ -3023,9 +3318,14 @@ pub static DEFAULT_BINDINGS: LazyLock<Vec<Binding>> = LazyLock::new(|| {
             &[KeyEventAction::VimChangeWordEnd],
         ),
         Binding::new(
-            &[KC::Char('E').into()],
+            &[M::SHIFT + KC::Char('e').into()],
             ContextVar::VimChangePending.into(),
-            &[KeyEventAction::VimChangeWordEnd],
+            &[KeyEventAction::VimOperatorBigWordEnd],
+        ),
+        Binding::new(
+            &[KC::Char('0').into()],
+            ContextVar::VimChangePending + ContextVar::VimCountPending,
+            &[KeyEventAction::VimDigit],
         ),
         Binding::new(
             &[KC::Char('0').into(), KC::Home.into()],
@@ -3035,12 +3335,37 @@ pub static DEFAULT_BINDINGS: LazyLock<Vec<Binding>> = LazyLock::new(|| {
         Binding::new(
             &[KC::Char('^').into()],
             ContextVar::VimChangePending.into(),
-            &[KeyEventAction::VimChangeToStartOfLine],
+            &[KeyEventAction::VimOperatorFirstNonBlank],
         ),
         Binding::new(
             &[KC::Char('$').into(), KC::End.into()],
             ContextVar::VimChangePending.into(),
             &[KeyEventAction::VimChangeToEndOfLine],
+        ),
+        Binding::new(
+            &[KC::Char('%').into()],
+            ContextVar::VimChangePending.into(),
+            &[KeyEventAction::VimOperatorMatchingPair],
+        ),
+        Binding::new(
+            &[KC::Char('f').into()],
+            ContextVar::VimChangePending.into(),
+            &[KeyEventAction::VimSetFindForwardPending],
+        ),
+        Binding::new(
+            &[M::SHIFT + KC::Char('f').into()],
+            ContextVar::VimChangePending.into(),
+            &[KeyEventAction::VimSetFindBackwardPending],
+        ),
+        Binding::new(
+            &[KC::Char('t').into()],
+            ContextVar::VimChangePending.into(),
+            &[KeyEventAction::VimSetTillForwardPending],
+        ),
+        Binding::new(
+            &[M::SHIFT + KC::Char('t').into()],
+            ContextVar::VimChangePending.into(),
+            &[KeyEventAction::VimSetTillBackwardPending],
         ),
         Binding::new(
             &[KC::Char('i').into()],
@@ -3067,7 +3392,7 @@ pub static DEFAULT_BINDINGS: LazyLock<Vec<Binding>> = LazyLock::new(|| {
             ContextVar::VimChangePending.into(),
             &[KeyEventAction::VimDigit],
         ),
-        // --- Vim Yank Pending (yy, yw, yb, ye, y0, y$, etc.) ---
+        // --- Vim Yank Pending (yy, yw, yW, yb, ye, y0, y^, y$, y%, yf, etc.) ---
         Binding::new(
             &[
                 KC::Escape.into(),
@@ -3083,14 +3408,24 @@ pub static DEFAULT_BINDINGS: LazyLock<Vec<Binding>> = LazyLock::new(|| {
             &[KeyEventAction::VimYankLine],
         ),
         Binding::new(
+            &[KC::Char('h').into(), KC::Left.into()],
+            ContextVar::VimYankPending.into(),
+            &[KeyEventAction::VimOperatorLeft],
+        ),
+        Binding::new(
+            &[KC::Char('l').into(), KC::Right.into()],
+            ContextVar::VimYankPending.into(),
+            &[KeyEventAction::VimOperatorRight],
+        ),
+        Binding::new(
             &[KC::Char('w').into()],
             ContextVar::VimYankPending.into(),
             &[KeyEventAction::VimYankWordForward],
         ),
         Binding::new(
-            &[KC::Char('W').into()],
+            &[M::SHIFT + KC::Char('w').into()],
             ContextVar::VimYankPending.into(),
-            &[KeyEventAction::VimYankWordForward],
+            &[KeyEventAction::VimOperatorBigWordForward],
         ),
         Binding::new(
             &[KC::Char('b').into()],
@@ -3098,9 +3433,9 @@ pub static DEFAULT_BINDINGS: LazyLock<Vec<Binding>> = LazyLock::new(|| {
             &[KeyEventAction::VimYankWordBackward],
         ),
         Binding::new(
-            &[KC::Char('B').into()],
+            &[M::SHIFT + KC::Char('b').into()],
             ContextVar::VimYankPending.into(),
-            &[KeyEventAction::VimYankWordBackward],
+            &[KeyEventAction::VimOperatorBigWordBackward],
         ),
         Binding::new(
             &[KC::Char('e').into()],
@@ -3108,9 +3443,14 @@ pub static DEFAULT_BINDINGS: LazyLock<Vec<Binding>> = LazyLock::new(|| {
             &[KeyEventAction::VimYankWordEnd],
         ),
         Binding::new(
-            &[KC::Char('E').into()],
+            &[M::SHIFT + KC::Char('e').into()],
             ContextVar::VimYankPending.into(),
-            &[KeyEventAction::VimYankWordEnd],
+            &[KeyEventAction::VimOperatorBigWordEnd],
+        ),
+        Binding::new(
+            &[KC::Char('0').into()],
+            ContextVar::VimYankPending + ContextVar::VimCountPending,
+            &[KeyEventAction::VimDigit],
         ),
         Binding::new(
             &[KC::Char('0').into(), KC::Home.into()],
@@ -3120,12 +3460,37 @@ pub static DEFAULT_BINDINGS: LazyLock<Vec<Binding>> = LazyLock::new(|| {
         Binding::new(
             &[KC::Char('^').into()],
             ContextVar::VimYankPending.into(),
-            &[KeyEventAction::VimYankToStartOfLine],
+            &[KeyEventAction::VimOperatorFirstNonBlank],
         ),
         Binding::new(
             &[KC::Char('$').into(), KC::End.into()],
             ContextVar::VimYankPending.into(),
             &[KeyEventAction::VimYankToEndOfLine],
+        ),
+        Binding::new(
+            &[KC::Char('%').into()],
+            ContextVar::VimYankPending.into(),
+            &[KeyEventAction::VimOperatorMatchingPair],
+        ),
+        Binding::new(
+            &[KC::Char('f').into()],
+            ContextVar::VimYankPending.into(),
+            &[KeyEventAction::VimSetFindForwardPending],
+        ),
+        Binding::new(
+            &[M::SHIFT + KC::Char('f').into()],
+            ContextVar::VimYankPending.into(),
+            &[KeyEventAction::VimSetFindBackwardPending],
+        ),
+        Binding::new(
+            &[KC::Char('t').into()],
+            ContextVar::VimYankPending.into(),
+            &[KeyEventAction::VimSetTillForwardPending],
+        ),
+        Binding::new(
+            &[M::SHIFT + KC::Char('t').into()],
+            ContextVar::VimYankPending.into(),
+            &[KeyEventAction::VimSetTillBackwardPending],
         ),
         Binding::new(
             &[KC::Char('i').into()],
@@ -3163,6 +3528,16 @@ pub static DEFAULT_BINDINGS: LazyLock<Vec<Binding>> = LazyLock::new(|| {
             &[KeyEventAction::VimEnterNormalMode],
         ),
         Binding::new(
+            &[KC::Char('v').into()],
+            ContextVar::VimVisualMode.into(),
+            &[KeyEventAction::VimEnterVisualMode],
+        ),
+        Binding::new(
+            &[M::SHIFT + KC::Char('v').into()],
+            ContextVar::VimVisualMode.into(),
+            &[KeyEventAction::VimEnterVisualLineMode],
+        ),
+        Binding::new(
             &[KC::Char('h').into(), KC::Left.into()],
             ContextVar::VimVisualMode.into(),
             &[KeyEventAction::MoveLeftExtendSelection],
@@ -3188,7 +3563,7 @@ pub static DEFAULT_BINDINGS: LazyLock<Vec<Binding>> = LazyLock::new(|| {
             &[KeyEventAction::VimMoveWordForward],
         ),
         Binding::new(
-            &[KC::Char('W').into()],
+            &[M::SHIFT + KC::Char('w').into()],
             ContextVar::VimVisualMode.into(),
             &[KeyEventAction::VimMoveBigWordForward],
         ),
@@ -3198,7 +3573,7 @@ pub static DEFAULT_BINDINGS: LazyLock<Vec<Binding>> = LazyLock::new(|| {
             &[KeyEventAction::VimMoveWordBackward],
         ),
         Binding::new(
-            &[KC::Char('B').into()],
+            &[M::SHIFT + KC::Char('b').into()],
             ContextVar::VimVisualMode.into(),
             &[KeyEventAction::VimMoveBigWordBackward],
         ),
@@ -3208,7 +3583,7 @@ pub static DEFAULT_BINDINGS: LazyLock<Vec<Binding>> = LazyLock::new(|| {
             &[KeyEventAction::VimMoveWordEnd],
         ),
         Binding::new(
-            &[KC::Char('E').into()],
+            &[M::SHIFT + KC::Char('e').into()],
             ContextVar::VimVisualMode.into(),
             &[KeyEventAction::VimMoveBigWordEnd],
         ),
@@ -3231,6 +3606,36 @@ pub static DEFAULT_BINDINGS: LazyLock<Vec<Binding>> = LazyLock::new(|| {
             &[KC::Char('%').into()],
             ContextVar::VimVisualMode.into(),
             &[KeyEventAction::VimMoveMatchingPair],
+        ),
+        Binding::new(
+            &[KC::Char('f').into()],
+            ContextVar::VimVisualMode.into(),
+            &[KeyEventAction::VimSetFindForwardPending],
+        ),
+        Binding::new(
+            &[M::SHIFT + KC::Char('f').into()],
+            ContextVar::VimVisualMode.into(),
+            &[KeyEventAction::VimSetFindBackwardPending],
+        ),
+        Binding::new(
+            &[KC::Char('t').into()],
+            ContextVar::VimVisualMode.into(),
+            &[KeyEventAction::VimSetTillForwardPending],
+        ),
+        Binding::new(
+            &[M::SHIFT + KC::Char('t').into()],
+            ContextVar::VimVisualMode.into(),
+            &[KeyEventAction::VimSetTillBackwardPending],
+        ),
+        Binding::new(
+            &[KC::Char(';').into()],
+            ContextVar::VimVisualMode.into(),
+            &[KeyEventAction::VimRepeatFind],
+        ),
+        Binding::new(
+            &[KC::Char(',').into()],
+            ContextVar::VimVisualMode.into(),
+            &[KeyEventAction::VimRepeatFindReverse],
         ),
         Binding::new(
             &[KC::Char('d').into(), KC::Char('x').into()],
@@ -3258,7 +3663,7 @@ pub static DEFAULT_BINDINGS: LazyLock<Vec<Binding>> = LazyLock::new(|| {
             &[KeyEventAction::VimVisualLowercase],
         ),
         Binding::new(
-            &[KC::Char('U').into()],
+            &[M::SHIFT + KC::Char('u').into()],
             ContextVar::VimVisualMode.into(),
             &[KeyEventAction::VimVisualUppercase],
         ),
@@ -3279,7 +3684,7 @@ pub static DEFAULT_BINDINGS: LazyLock<Vec<Binding>> = LazyLock::new(|| {
             &[KeyEventAction::VimEnterInsertMode],
         ),
         Binding::new(
-            &[KC::Char('I').into()],
+            &[M::SHIFT + KC::Char('i').into()],
             ContextVar::VimNormalMode.into(),
             &[KeyEventAction::VimEnterInsertStartOfLine],
         ),
@@ -3289,7 +3694,7 @@ pub static DEFAULT_BINDINGS: LazyLock<Vec<Binding>> = LazyLock::new(|| {
             &[KeyEventAction::VimEnterInsertAppend],
         ),
         Binding::new(
-            &[KC::Char('A').into()],
+            &[M::SHIFT + KC::Char('a').into()],
             ContextVar::VimNormalMode.into(),
             &[KeyEventAction::VimEnterInsertEndOfLine],
         ),
@@ -3299,7 +3704,7 @@ pub static DEFAULT_BINDINGS: LazyLock<Vec<Binding>> = LazyLock::new(|| {
             &[KeyEventAction::VimEnterInsertOpenBelow],
         ),
         Binding::new(
-            &[KC::Char('O').into()],
+            &[M::SHIFT + KC::Char('o').into()],
             ContextVar::VimNormalMode.into(),
             &[KeyEventAction::VimEnterInsertOpenAbove],
         ),
@@ -3309,7 +3714,7 @@ pub static DEFAULT_BINDINGS: LazyLock<Vec<Binding>> = LazyLock::new(|| {
             &[KeyEventAction::VimEnterVisualMode],
         ),
         Binding::new(
-            &[KC::Char('V').into()],
+            &[M::SHIFT + KC::Char('v').into()],
             ContextVar::VimNormalMode.into(),
             &[KeyEventAction::VimEnterVisualLineMode],
         ),
@@ -3319,39 +3724,60 @@ pub static DEFAULT_BINDINGS: LazyLock<Vec<Binding>> = LazyLock::new(|| {
             &[KeyEventAction::VimSubstituteChar],
         ),
         Binding::new(
-            &[KC::Char('S').into()],
+            &[M::SHIFT + KC::Char('s').into()],
             ContextVar::VimNormalMode.into(),
             &[KeyEventAction::VimSubstituteLine],
         ),
         Binding::new(
-            &[KC::Char('C').into()],
+            &[M::SHIFT + KC::Char('c').into()],
             ContextVar::VimNormalMode.into(),
             &[KeyEventAction::VimChangeToEndOfLine],
         ),
         Binding::new(
-            &[KC::Char('D').into()],
+            &[M::SHIFT + KC::Char('d').into()],
             ContextVar::VimNormalMode.into(),
             &[KeyEventAction::VimDeleteToEndOfLine],
         ),
         Binding::new(
-            &[KC::Char('h').into(), KC::Left.into()],
+            &[M::SHIFT + KC::Char('y').into()],
             ContextVar::VimNormalMode.into(),
-            &[KeyEventAction::MoveLeft],
+            &[KeyEventAction::VimYankToEndOfLine],
         ),
         Binding::new(
-            &[KC::Char('l').into(), KC::Right.into()],
+            &[KC::Char('h').into(), KC::Left.into(), KC::Backspace.into()],
             ContextVar::VimNormalMode.into(),
-            &[KeyEventAction::MoveRight],
+            &[KeyEventAction::VimMoveLeft],
+        ),
+        Binding::new(
+            &[KC::Char('l').into(), KC::Right.into(), KC::Char(' ').into()],
+            ContextVar::VimNormalMode.into(),
+            &[KeyEventAction::VimMoveRight],
         ),
         Binding::new(
             &[KC::Char('k').into(), KC::Up.into()],
-            ContextVar::VimNormalMode.into(),
-            &[KeyEventAction::MoveLineUp],
+            ContextVar::VimNormalMode + !ContextVar::CursorOnFirstLine,
+            &[KeyEventAction::VimMoveLineUp],
+        ),
+        Binding::new(
+            &[KC::Char('k').into(), KC::Up.into()],
+            ContextVar::VimNormalMode + ContextVar::CursorOnFirstLine,
+            &[
+                KeyEventAction::PrevHistoryEntry,
+                KeyEventAction::VimClearPendingState,
+            ],
         ),
         Binding::new(
             &[KC::Char('j').into(), KC::Down.into()],
-            ContextVar::VimNormalMode.into(),
-            &[KeyEventAction::MoveLineDown],
+            ContextVar::VimNormalMode + !ContextVar::CursorOnFinalLine,
+            &[KeyEventAction::VimMoveLineDown],
+        ),
+        Binding::new(
+            &[KC::Char('j').into(), KC::Down.into()],
+            ContextVar::VimNormalMode + ContextVar::CursorOnFinalLine,
+            &[
+                KeyEventAction::NextHistoryEntry,
+                KeyEventAction::VimClearPendingState,
+            ],
         ),
         Binding::new(
             &[KC::Char('w').into()],
@@ -3359,7 +3785,7 @@ pub static DEFAULT_BINDINGS: LazyLock<Vec<Binding>> = LazyLock::new(|| {
             &[KeyEventAction::VimMoveWordForward],
         ),
         Binding::new(
-            &[KC::Char('W').into()],
+            &[M::SHIFT + KC::Char('w').into()],
             ContextVar::VimNormalMode.into(),
             &[KeyEventAction::VimMoveBigWordForward],
         ),
@@ -3369,7 +3795,7 @@ pub static DEFAULT_BINDINGS: LazyLock<Vec<Binding>> = LazyLock::new(|| {
             &[KeyEventAction::VimMoveWordBackward],
         ),
         Binding::new(
-            &[KC::Char('B').into()],
+            &[M::SHIFT + KC::Char('b').into()],
             ContextVar::VimNormalMode.into(),
             &[KeyEventAction::VimMoveBigWordBackward],
         ),
@@ -3379,14 +3805,22 @@ pub static DEFAULT_BINDINGS: LazyLock<Vec<Binding>> = LazyLock::new(|| {
             &[KeyEventAction::VimMoveWordEnd],
         ),
         Binding::new(
-            &[KC::Char('E').into()],
+            &[M::SHIFT + KC::Char('e').into()],
             ContextVar::VimNormalMode.into(),
             &[KeyEventAction::VimMoveBigWordEnd],
         ),
         Binding::new(
+            &[KC::Char('0').into()],
+            ContextVar::VimNormalMode + ContextVar::VimCountPending,
+            &[KeyEventAction::VimDigit],
+        ),
+        Binding::new(
             &[KC::Char('0').into(), KC::Home.into()],
             ContextVar::VimNormalMode.into(),
-            &[KeyEventAction::MoveLeftStartOfLine],
+            &[
+                KeyEventAction::MoveLeftStartOfLine,
+                KeyEventAction::VimClearPendingState,
+            ],
         ),
         Binding::new(
             &[KC::Char('^').into()],
@@ -3396,7 +3830,10 @@ pub static DEFAULT_BINDINGS: LazyLock<Vec<Binding>> = LazyLock::new(|| {
         Binding::new(
             &[KC::Char('$').into(), KC::End.into()],
             ContextVar::VimNormalMode.into(),
-            &[KeyEventAction::MoveRightEndOfLine],
+            &[
+                KeyEventAction::MoveRightEndOfLine,
+                KeyEventAction::VimClearPendingState,
+            ],
         ),
         Binding::new(
             &[KC::Char('%').into()],
@@ -3424,7 +3861,7 @@ pub static DEFAULT_BINDINGS: LazyLock<Vec<Binding>> = LazyLock::new(|| {
             &[KeyEventAction::VimDeleteChar],
         ),
         Binding::new(
-            &[KC::Char('X').into()],
+            &[M::SHIFT + KC::Char('x').into()],
             ContextVar::VimNormalMode.into(),
             &[KeyEventAction::VimDeleteCharBefore],
         ),
@@ -3439,19 +3876,19 @@ pub static DEFAULT_BINDINGS: LazyLock<Vec<Binding>> = LazyLock::new(|| {
             &[KeyEventAction::VimPasteAfter],
         ),
         Binding::new(
-            &[KC::Char('P').into()],
+            &[M::SHIFT + KC::Char('p').into()],
             ContextVar::VimNormalMode.into(),
             &[KeyEventAction::VimPasteBefore],
         ),
         Binding::new(
             &[KC::Char('u').into()],
             ContextVar::VimNormalMode.into(),
-            &[KeyEventAction::Undo],
+            &[KeyEventAction::Undo, KeyEventAction::VimClearPendingState],
         ),
         Binding::new(
             &[M::CONTROL + KC::Char('r').into()],
             ContextVar::VimNormalMode.into(),
-            &[KeyEventAction::Redo],
+            &[KeyEventAction::Redo, KeyEventAction::VimClearPendingState],
         ),
         Binding::new(
             &[KC::Char('.').into()],
@@ -3494,7 +3931,7 @@ pub static DEFAULT_BINDINGS: LazyLock<Vec<Binding>> = LazyLock::new(|| {
             &[KeyEventAction::VimSetFindForwardPending],
         ),
         Binding::new(
-            &[KC::Char('F').into()],
+            &[M::SHIFT + KC::Char('f').into()],
             ContextVar::VimNormalMode.into(),
             &[KeyEventAction::VimSetFindBackwardPending],
         ),
@@ -3504,16 +3941,12 @@ pub static DEFAULT_BINDINGS: LazyLock<Vec<Binding>> = LazyLock::new(|| {
             &[KeyEventAction::VimSetTillForwardPending],
         ),
         Binding::new(
-            &[KC::Char('T').into()],
+            &[M::SHIFT + KC::Char('t').into()],
             ContextVar::VimNormalMode.into(),
             &[KeyEventAction::VimSetTillBackwardPending],
         ),
         Binding::new(
-            &[
-                KC::Escape.into(),
-                M::CONTROL + KC::Char('[').into(),
-                M::CONTROL + KC::Char('c').into(),
-            ],
+            &[KC::Escape.into(), M::CONTROL + KC::Char('[').into()],
             ContextVar::VimNormalMode.into(),
             &[KeyEventAction::VimClearPendingState],
         ),
@@ -3522,11 +3955,15 @@ pub static DEFAULT_BINDINGS: LazyLock<Vec<Binding>> = LazyLock::new(|| {
             ContextVar::VimNormalMode.into(),
             &[KeyEventAction::SubmitOrNewline],
         ),
-        // --- RightClickMenuOpen bindings ---
+        // Prevent unbound characters in Vim Normal/Visual/pending modes from falling
+        // through to InsertChar, and cancel any invalid pending operator/text-object.
         Binding::new(
-            &[KC::Escape.into()],
-            ContextVar::RightClickMenuOpen.into(),
-            &[KeyEventAction::DismissRightClickMenu],
+            &[
+                KeyEventMatch::AnyCharAndMods(M::empty()),
+                KeyEventMatch::AnyCharAndMods(M::SHIFT),
+            ],
+            ContextVar::VimNonInsertMode.into(),
+            &[KeyEventAction::VimClearPendingState],
         ),
         // --- TabCompletionAskForFlycomp bindings ---
         Binding::new(
@@ -4485,7 +4922,7 @@ fn key_event_a_shadows_b(a: &KeyEventMatch, b: &KeyEventMatch) -> bool {
     match (a, b) {
         // Under strict matching, key events only shadow each other if their modifiers match exactly.
         (KeyEventMatch::Exact(ea), KeyEventMatch::Exact(eb)) => {
-            ea.code == eb.code && ea.modifiers == eb.modifiers
+            canonicalize_exact_key(*ea) == canonicalize_exact_key(*eb)
         }
         (KeyEventMatch::AnyCharAndMods(mods_a), KeyEventMatch::AnyCharAndMods(mods_b)) => {
             mods_a == mods_b
@@ -5739,6 +6176,369 @@ mod tests {
         let res_al = remap_key_completer(OsStr::new("al"));
         assert!(res_al.iter().any(|c| c.get_value() == "Alt"));
     }
+
+    fn resolve_default_actions(
+        active_vars: &[ContextVar],
+        ev: KeyEvent,
+    ) -> Option<&'static [KeyEventAction]> {
+        for binding in DEFAULT_BINDINGS.iter() {
+            let ctx_ok = binding.context.literals.iter().all(|lit| {
+                let is_set = lit.var == ContextVar::Always || active_vars.contains(&lit.var);
+                if lit.negated { !is_set } else { is_set }
+            });
+            if ctx_ok && binding.matches(ev) {
+                return Some(&binding.actions);
+            }
+        }
+        None
+    }
+
+    #[test]
+    fn test_vim_lowercase_vs_uppercase_bindings_do_not_collide() {
+        let normal = &[
+            ContextVar::EditingBufferMode,
+            ContextVar::VimModeEnabled,
+            ContextVar::VimNormalMode,
+            ContextVar::VimNonInsertMode,
+        ];
+
+        let pairs = [
+            (
+                'd',
+                KeyEventAction::VimSetDeleteOperator,
+                KeyEventAction::VimDeleteToEndOfLine,
+            ),
+            (
+                'c',
+                KeyEventAction::VimSetChangeOperator,
+                KeyEventAction::VimChangeToEndOfLine,
+            ),
+            (
+                'y',
+                KeyEventAction::VimSetYankOperator,
+                KeyEventAction::VimYankToEndOfLine,
+            ),
+            (
+                'i',
+                KeyEventAction::VimEnterInsertMode,
+                KeyEventAction::VimEnterInsertStartOfLine,
+            ),
+            (
+                'a',
+                KeyEventAction::VimEnterInsertAppend,
+                KeyEventAction::VimEnterInsertEndOfLine,
+            ),
+            (
+                'o',
+                KeyEventAction::VimEnterInsertOpenBelow,
+                KeyEventAction::VimEnterInsertOpenAbove,
+            ),
+            (
+                'v',
+                KeyEventAction::VimEnterVisualMode,
+                KeyEventAction::VimEnterVisualLineMode,
+            ),
+            (
+                's',
+                KeyEventAction::VimSubstituteChar,
+                KeyEventAction::VimSubstituteLine,
+            ),
+            (
+                'w',
+                KeyEventAction::VimMoveWordForward,
+                KeyEventAction::VimMoveBigWordForward,
+            ),
+            (
+                'b',
+                KeyEventAction::VimMoveWordBackward,
+                KeyEventAction::VimMoveBigWordBackward,
+            ),
+            (
+                'e',
+                KeyEventAction::VimMoveWordEnd,
+                KeyEventAction::VimMoveBigWordEnd,
+            ),
+            (
+                'x',
+                KeyEventAction::VimDeleteChar,
+                KeyEventAction::VimDeleteCharBefore,
+            ),
+            (
+                'p',
+                KeyEventAction::VimPasteAfter,
+                KeyEventAction::VimPasteBefore,
+            ),
+            (
+                'f',
+                KeyEventAction::VimSetFindForwardPending,
+                KeyEventAction::VimSetFindBackwardPending,
+            ),
+            (
+                't',
+                KeyEventAction::VimSetTillForwardPending,
+                KeyEventAction::VimSetTillBackwardPending,
+            ),
+        ];
+
+        for (lower, lower_action, upper_action) in pairs {
+            let upper = lower.to_ascii_uppercase();
+            assert_eq!(
+                resolve_default_actions(normal, key(KeyCode::Char(lower))),
+                Some(std::slice::from_ref(&lower_action)),
+                "lowercase '{lower}' should trigger {lower_action:?}"
+            );
+            // Legacy uppercase event (empty modifiers) and Kitty-protocol shifted events.
+            for upper_ev in [
+                key(KeyCode::Char(upper)),
+                key_with_mods(KeyCode::Char(upper), KeyModifiers::SHIFT),
+                key_with_mods(KeyCode::Char(lower), KeyModifiers::SHIFT),
+            ] {
+                assert_eq!(
+                    resolve_default_actions(normal, upper_ev),
+                    Some(std::slice::from_ref(&upper_action)),
+                    "uppercase '{upper}' ({upper_ev:?}) should trigger {upper_action:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn test_vim_shifted_punctuation_and_pending_char_matches_both_legacy_and_kitty() {
+        let normal = &[
+            ContextVar::EditingBufferMode,
+            ContextVar::VimModeEnabled,
+            ContextVar::VimNormalMode,
+            ContextVar::VimNonInsertMode,
+        ];
+        for (ch, expected) in [
+            ('^', KeyEventAction::VimMoveFirstNonBlank),
+            ('%', KeyEventAction::VimMoveMatchingPair),
+            ('~', KeyEventAction::VimToggleCase),
+        ] {
+            for mods in [KeyModifiers::empty(), KeyModifiers::SHIFT] {
+                assert_eq!(
+                    resolve_default_actions(normal, key_with_mods(KeyCode::Char(ch), mods)),
+                    Some(std::slice::from_ref(&expected)),
+                    "punctuation '{ch}' with {mods:?}"
+                );
+            }
+        }
+        for mods in [KeyModifiers::empty(), KeyModifiers::SHIFT] {
+            assert_eq!(
+                resolve_default_actions(normal, key_with_mods(KeyCode::Char('$'), mods)),
+                Some(
+                    &[
+                        KeyEventAction::MoveRightEndOfLine,
+                        KeyEventAction::VimClearPendingState,
+                    ][..]
+                )
+            );
+        }
+
+        // `rA`, `f$`, etc. must match shifted characters in pending-char contexts.
+        let replace = &[
+            ContextVar::EditingBufferMode,
+            ContextVar::VimModeEnabled,
+            ContextVar::VimReplacePending,
+            ContextVar::VimNonInsertMode,
+        ];
+        assert_eq!(
+            resolve_default_actions(
+                replace,
+                key_with_mods(KeyCode::Char('A'), KeyModifiers::SHIFT)
+            ),
+            Some(&[KeyEventAction::VimExecuteReplaceChar][..])
+        );
+        let find_fwd = &[
+            ContextVar::EditingBufferMode,
+            ContextVar::VimModeEnabled,
+            ContextVar::VimFindForwardPending,
+            ContextVar::VimNonInsertMode,
+        ];
+        assert_eq!(
+            resolve_default_actions(
+                find_fwd,
+                key_with_mods(KeyCode::Char('$'), KeyModifiers::SHIFT)
+            ),
+            Some(&[KeyEventAction::VimExecuteFindForward][..])
+        );
+    }
+
+    #[test]
+    fn test_vim_normal_mode_unbound_keys_ctrl_c_counts_and_history() {
+        let normal_single_line = &[
+            ContextVar::EditingBufferMode,
+            ContextVar::VimModeEnabled,
+            ContextVar::VimNormalMode,
+            ContextVar::VimNonInsertMode,
+            ContextVar::CursorOnFirstLine,
+            ContextVar::CursorOnFinalLine,
+        ];
+
+        // Unbound keys in Normal mode must not fall through to InsertChar.
+        assert_eq!(
+            resolve_default_actions(normal_single_line, key(KeyCode::Char('q'))),
+            Some(&[KeyEventAction::VimClearPendingState][..])
+        );
+        assert_eq!(
+            resolve_default_actions(
+                normal_single_line,
+                key_with_mods(KeyCode::Char('Q'), KeyModifiers::SHIFT)
+            ),
+            Some(&[KeyEventAction::VimClearPendingState][..])
+        );
+
+        // Ctrl+c in Normal mode must cancel the prompt.
+        assert_eq!(
+            resolve_default_actions(
+                normal_single_line,
+                key_with_mods(KeyCode::Char('c'), KeyModifiers::CONTROL)
+            ),
+            Some(&[KeyEventAction::Cancel][..])
+        );
+
+        // k / j navigate history when on first / final line.
+        assert_eq!(
+            resolve_default_actions(normal_single_line, key(KeyCode::Char('k'))),
+            Some(
+                &[
+                    KeyEventAction::PrevHistoryEntry,
+                    KeyEventAction::VimClearPendingState,
+                ][..]
+            )
+        );
+        assert_eq!(
+            resolve_default_actions(normal_single_line, key(KeyCode::Char('j'))),
+            Some(
+                &[
+                    KeyEventAction::NextHistoryEntry,
+                    KeyEventAction::VimClearPendingState,
+                ][..]
+            )
+        );
+
+        // k / j move between lines in multiline buffers.
+        let normal_middle_line = &[
+            ContextVar::EditingBufferMode,
+            ContextVar::VimModeEnabled,
+            ContextVar::VimNormalMode,
+            ContextVar::VimNonInsertMode,
+            ContextVar::MultilineBuffer,
+        ];
+        assert_eq!(
+            resolve_default_actions(normal_middle_line, key(KeyCode::Char('k'))),
+            Some(&[KeyEventAction::VimMoveLineUp][..])
+        );
+        assert_eq!(
+            resolve_default_actions(normal_middle_line, key(KeyCode::Char('j'))),
+            Some(&[KeyEventAction::VimMoveLineDown][..])
+        );
+
+        // `0` without count moves to start of line; with count appends digit 0.
+        assert_eq!(
+            resolve_default_actions(normal_single_line, key(KeyCode::Char('0'))),
+            Some(
+                &[
+                    KeyEventAction::MoveLeftStartOfLine,
+                    KeyEventAction::VimClearPendingState,
+                ][..]
+            )
+        );
+        let normal_with_count = &[
+            ContextVar::EditingBufferMode,
+            ContextVar::VimModeEnabled,
+            ContextVar::VimNormalMode,
+            ContextVar::VimNonInsertMode,
+            ContextVar::VimCountPending,
+        ];
+        assert_eq!(
+            resolve_default_actions(normal_with_count, key(KeyCode::Char('0'))),
+            Some(&[KeyEventAction::VimDigit][..])
+        );
+    }
+
+    #[test]
+    fn test_vim_operator_pending_and_text_objects() {
+        let del_pending = &[
+            ContextVar::EditingBufferMode,
+            ContextVar::VimModeEnabled,
+            ContextVar::VimDeletePending,
+            ContextVar::VimNonInsertMode,
+        ];
+        assert_eq!(
+            resolve_default_actions(del_pending, key(KeyCode::Char('w'))),
+            Some(&[KeyEventAction::VimDeleteWordForward][..])
+        );
+        assert_eq!(
+            resolve_default_actions(
+                del_pending,
+                key_with_mods(KeyCode::Char('W'), KeyModifiers::SHIFT)
+            ),
+            Some(&[KeyEventAction::VimOperatorBigWordForward][..])
+        );
+        assert_eq!(
+            resolve_default_actions(del_pending, key(KeyCode::Char('^'))),
+            Some(&[KeyEventAction::VimOperatorFirstNonBlank][..])
+        );
+        assert_eq!(
+            resolve_default_actions(del_pending, key(KeyCode::Char('%'))),
+            Some(&[KeyEventAction::VimOperatorMatchingPair][..])
+        );
+        assert_eq!(
+            resolve_default_actions(del_pending, key(KeyCode::Char('f'))),
+            Some(&[KeyEventAction::VimSetFindForwardPending][..])
+        );
+        // Invalid key after `d` cancels delete-pending rather than inserting text.
+        assert_eq!(
+            resolve_default_actions(del_pending, key(KeyCode::Char('q'))),
+            Some(&[KeyEventAction::VimClearPendingState][..])
+        );
+
+        let inner_obj = &[
+            ContextVar::EditingBufferMode,
+            ContextVar::VimModeEnabled,
+            ContextVar::VimTextObjectInnerPending,
+            ContextVar::VimNonInsertMode,
+        ];
+        assert_eq!(
+            resolve_default_actions(inner_obj, key(KeyCode::Char('w'))),
+            Some(&[KeyEventAction::VimExecuteTextObjectInnerWord][..])
+        );
+        assert_eq!(
+            resolve_default_actions(
+                inner_obj,
+                key_with_mods(KeyCode::Char('W'), KeyModifiers::SHIFT)
+            ),
+            Some(&[KeyEventAction::VimExecuteTextObjectInnerBigWord][..])
+        );
+        assert_eq!(
+            resolve_default_actions(inner_obj, key(KeyCode::Char('b'))),
+            Some(&[KeyEventAction::VimExecuteTextObjectInnerParen][..])
+        );
+        assert_eq!(
+            resolve_default_actions(
+                inner_obj,
+                key_with_mods(KeyCode::Char('B'), KeyModifiers::SHIFT)
+            ),
+            Some(&[KeyEventAction::VimExecuteTextObjectInnerBrace][..])
+        );
+    }
+
+    #[test]
+    fn test_default_bindings_have_no_conflicts() {
+        let conflicts = detect_binding_conflicts(&[], &[]);
+        assert!(
+            conflicts.is_empty(),
+            "Expected no default binding conflicts, found: {:?}",
+            conflicts
+                .iter()
+                .map(|c| format!(
+                    "{}: {} shadowed by {}",
+                    c.key_display, c.inaccessible_action, c.shadowing_action
+                ))
+                .collect::<Vec<_>>()
+        );
+    }
 }
 
 #[derive(
@@ -5850,6 +6650,10 @@ pub(crate) enum ContextVar {
     VimTextObjectInnerPending,
     #[strum(message = "Vim around text object modifier is pending")]
     VimTextObjectAroundPending,
+    #[strum(message = "Vim is in any non-Insert mode (Normal or Visual) while editing")]
+    VimNonInsertMode,
+    #[strum(message = "Vim has an active numeric count prefix")]
+    VimCountPending,
 }
 
 impl ContextVar {
@@ -6010,24 +6814,28 @@ impl ContextVar {
                 crate::settings().vim_mode
                     && matches!(app.content_mode, ContentMode::Normal)
                     && matches!(app.vim_mode(), VimMode::Visual | VimMode::VisualLine)
+                    && !app.vim_has_pending()
             }
             ContextVar::VimDeletePending => {
                 crate::settings().vim_mode
                     && matches!(app.content_mode, ContentMode::Normal)
                     && app.vim_pending_operator() == Some(VimOperator::Delete)
                     && app.vim_pending_text_object().is_none()
+                    && app.vim_pending_char_cmd().is_none()
             }
             ContextVar::VimChangePending => {
                 crate::settings().vim_mode
                     && matches!(app.content_mode, ContentMode::Normal)
                     && app.vim_pending_operator() == Some(VimOperator::Change)
                     && app.vim_pending_text_object().is_none()
+                    && app.vim_pending_char_cmd().is_none()
             }
             ContextVar::VimYankPending => {
                 crate::settings().vim_mode
                     && matches!(app.content_mode, ContentMode::Normal)
                     && app.vim_pending_operator() == Some(VimOperator::Yank)
                     && app.vim_pending_text_object().is_none()
+                    && app.vim_pending_char_cmd().is_none()
             }
             ContextVar::VimReplacePending => {
                 crate::settings().vim_mode
@@ -6063,6 +6871,16 @@ impl ContextVar {
                 crate::settings().vim_mode
                     && matches!(app.content_mode, ContentMode::Normal)
                     && app.vim_pending_text_object() == Some('a')
+            }
+            ContextVar::VimNonInsertMode => {
+                crate::settings().vim_mode
+                    && matches!(app.content_mode, ContentMode::Normal)
+                    && app.vim_mode() != VimMode::Insert
+            }
+            ContextVar::VimCountPending => {
+                crate::settings().vim_mode
+                    && matches!(app.content_mode, ContentMode::Normal)
+                    && app.vim_has_count()
             }
         }
     }

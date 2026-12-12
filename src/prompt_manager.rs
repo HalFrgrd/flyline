@@ -632,11 +632,22 @@ fn make_widget_segment(
             insert_text,
             visual_text,
             ..
-        } => PromptSegment::WidgetVimMode {
-            normal_text: stdout_to_tagged_spans(normal_text.clone()),
-            insert_text: stdout_to_tagged_spans(insert_text.clone()),
-            visual_text: stdout_to_tagged_spans(visual_text.clone()),
-        },
+        } => {
+            let apply_base = |text: &String| -> Vec<TaggedSpan<'static>> {
+                stdout_to_tagged_spans(text.clone())
+                    .into_iter()
+                    .map(|mut ts| {
+                        ts.span.style = base_style.patch(ts.span.style);
+                        ts
+                    })
+                    .collect()
+            };
+            PromptSegment::WidgetVimMode {
+                normal_text: apply_base(normal_text),
+                insert_text: apply_base(insert_text),
+                visual_text: apply_base(visual_text),
+            }
+        }
         PromptWidget::CopyBuffer { text, .. } => {
             // Apply the surrounding prompt span's base style to each span of
             // the widget output so the widget visually inherits the styling
@@ -1148,16 +1159,15 @@ fn format_prompt_line(
                     normal_text,
                     insert_text,
                     visual_text,
-                } => {
-                    let mode = vim_mode.unwrap_or(crate::app::actions::VimMode::Insert);
-                    let tagged: &Vec<TaggedSpan<'static>> = match mode {
-                        crate::app::actions::VimMode::Normal => normal_text,
-                        crate::app::actions::VimMode::Insert => insert_text,
+                } => match vim_mode {
+                    Some(crate::app::actions::VimMode::Normal) => normal_text.clone(),
+                    Some(crate::app::actions::VimMode::Insert) => insert_text.clone(),
+                    Some(
                         crate::app::actions::VimMode::Visual
-                        | crate::app::actions::VimMode::VisualLine => visual_text,
-                    };
-                    tagged.clone()
-                }
+                        | crate::app::actions::VimMode::VisualLine,
+                    ) => visual_text.clone(),
+                    None => vec![],
+                },
                 PromptSegment::WidgetCopyBuffer { text } => text.clone(),
                 PromptSegment::WidgetLastCommandDuration { text, base_style } => {
                     vec![TaggedSpan::new(
@@ -2985,6 +2995,30 @@ mod tests {
             .map(|s| s.span.content.as_ref())
             .collect();
         assert_eq!(content_vis, " [V] ");
+
+        let line_vis_line = format_prompt_line(
+            &segments,
+            &fixed_time(0),
+            false,
+            false,
+            None,
+            Some(crate::app::actions::VimMode::VisualLine),
+        );
+        let content_vis_line: String = line_vis_line
+            .spans
+            .iter()
+            .map(|s| s.span.content.as_ref())
+            .collect();
+        assert_eq!(content_vis_line, " [V] ");
+
+        // When Vim mode is disabled (`None`), the widget renders nothing.
+        let line_disabled = format_prompt_line(&segments, &fixed_time(0), false, false, None, None);
+        let content_disabled: String = line_disabled
+            .spans
+            .iter()
+            .map(|s| s.span.content.as_ref())
+            .collect();
+        assert_eq!(content_disabled, "");
     }
 
     #[test]

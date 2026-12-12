@@ -51,6 +51,14 @@ impl VimState {
             || self.pending_text_object.is_some()
     }
 
+    pub fn has_count(&self) -> bool {
+        if self.pending_operator.is_some() {
+            self.operator_count.is_some()
+        } else {
+            self.count_accumulator.is_some()
+        }
+    }
+
     pub fn get_effective_count(&self) -> usize {
         self.count_accumulator.unwrap_or(1) * self.operator_count.unwrap_or(1)
     }
@@ -67,13 +75,14 @@ impl VimState {
         self.reset_counts();
     }
 
-    pub fn enter_insert_mode(&mut self) {
+    pub fn enter_insert_mode(&mut self, buffer: &mut flybuffer::TextBuffer) {
+        buffer.clear_selection();
         self.mode = VimMode::Insert;
         self.clear_pending();
     }
 
     pub fn enter_normal_mode(&mut self, buffer: &mut flybuffer::TextBuffer) {
-        if self.mode == VimMode::Insert && buffer.cursor_byte_pos() > 0 {
+        if self.mode == VimMode::Insert && buffer.cursor_byte_pos() > buffer.line_start_pos() {
             buffer.move_left();
         }
         buffer.clear_selection();
@@ -113,6 +122,10 @@ impl App<'_> {
         self.vim_state.has_pending()
     }
 
+    pub fn vim_has_count(&self) -> bool {
+        self.vim_state.has_count()
+    }
+
     pub fn sync_yank_to_clipboard(&self, text: &str) {
         let _ = crate::flush_stdout!(
             "{}",
@@ -140,12 +153,13 @@ impl App<'_> {
                 if is_visual {
                     self.vim_state.enter_normal_mode(&mut self.buffer);
                 }
+                self.buffer.clamp_cursor_to_normal_line_end();
             }
             Some(VimOperator::Change) => {
                 let deleted = self.buffer.delete_range(range);
                 self.sync_yank_to_clipboard(&deleted);
                 self.vim_state.yank_register = Some((deleted, false));
-                self.vim_state.enter_insert_mode();
+                self.vim_state.enter_insert_mode(&mut self.buffer);
             }
             Some(VimOperator::Yank) => {
                 let yanked = self.buffer.yank_range(range);
@@ -167,7 +181,7 @@ impl App<'_> {
         }
     }
 
-    pub fn execute_vim_find(&mut self, kind: VimPendingChar, c: char, reverse: bool) {
+    pub fn execute_vim_find(&mut self, kind: VimPendingChar, c: char, reverse: bool, count: usize) {
         let effective_kind = if reverse {
             match kind {
                 VimPendingChar::FindForward => VimPendingChar::FindBackward,
@@ -180,21 +194,23 @@ impl App<'_> {
             kind
         };
 
-        match effective_kind {
-            VimPendingChar::FindForward => {
-                self.buffer.find_char_forward(c);
-            }
-            VimPendingChar::FindBackward => {
-                self.buffer.find_char_backward(c);
-            }
-            VimPendingChar::TillForward => {
-                self.buffer.till_char_forward(c);
-            }
-            VimPendingChar::TillBackward => {
-                self.buffer.till_char_backward(c);
-            }
-            VimPendingChar::Replace => {
-                self.buffer.replace_char_at_cursor(c);
+        if matches!(effective_kind, VimPendingChar::Replace) {
+            self.buffer.replace_chars_at_cursor(c, count);
+            return;
+        }
+
+        let start = self.buffer.cursor_byte_pos();
+        for _ in 0..count {
+            let found = match effective_kind {
+                VimPendingChar::FindForward => self.buffer.find_char_forward(c),
+                VimPendingChar::FindBackward => self.buffer.find_char_backward(c),
+                VimPendingChar::TillForward => self.buffer.till_char_forward(c),
+                VimPendingChar::TillBackward => self.buffer.till_char_backward(c),
+                VimPendingChar::Replace => unreachable!(),
+            };
+            if !found {
+                self.buffer.try_move_cursor_to_byte_pos(start, false);
+                break;
             }
         }
     }
@@ -204,43 +220,45 @@ impl App<'_> {
         let start = self.buffer.cursor_byte_pos();
         match motion {
             VimMotion::Left => {
+                let line_start = self.buffer.line_start_pos();
                 for _ in 0..count {
-                    self.buffer.move_left();
+                    if self.buffer.cursor_byte_pos() > line_start {
+                        self.buffer.move_left();
+                    }
                 }
             }
             VimMotion::Right => {
+                let line_end = self.buffer.line_end_pos();
                 for _ in 0..count {
-                    self.buffer.move_right();
+                    if self.buffer.cursor_byte_pos() < line_end {
+                        self.buffer.move_right();
+                    }
                 }
             }
             VimMotion::WordForward => {
                 if self.vim_state.pending_operator == Some(VimOperator::Change) {
-                    for _ in 0..count {
-                        self.buffer.move_word_end(WordDelim::FineGrained);
-                    }
-                    let end = self.buffer.right_move_pos();
-                    self.buffer.try_move_cursor_to_byte_pos(start, false);
-                    self.apply_operator_to_range(Some(start..end));
+                    let range = self
+                        .buffer
+                        .change_word_range(WordDelim::FineGrained, count)
+                        .unwrap_or(start..start);
+                    self.apply_operator_to_range(Some(range));
                     return;
-                } else {
-                    for _ in 0..count {
-                        self.buffer.move_next_word_start(WordDelim::FineGrained);
-                    }
+                }
+                for _ in 0..count {
+                    self.buffer.move_next_word_start(WordDelim::FineGrained);
                 }
             }
             VimMotion::BigWordForward => {
                 if self.vim_state.pending_operator == Some(VimOperator::Change) {
-                    for _ in 0..count {
-                        self.buffer.move_word_end(WordDelim::WhiteSpace);
-                    }
-                    let end = self.buffer.right_move_pos();
-                    self.buffer.try_move_cursor_to_byte_pos(start, false);
-                    self.apply_operator_to_range(Some(start..end));
+                    let range = self
+                        .buffer
+                        .change_word_range(WordDelim::WhiteSpace, count)
+                        .unwrap_or(start..start);
+                    self.apply_operator_to_range(Some(range));
                     return;
-                } else {
-                    for _ in 0..count {
-                        self.buffer.move_next_word_start(WordDelim::WhiteSpace);
-                    }
+                }
+                for _ in 0..count {
+                    self.buffer.move_next_word_start(WordDelim::WhiteSpace);
                 }
             }
             VimMotion::WordBackward => {
@@ -254,6 +272,10 @@ impl App<'_> {
                 }
             }
             VimMotion::WordEnd => {
+                if start >= self.buffer.buffer().len() {
+                    self.apply_operator_to_range(Some(start..start));
+                    return;
+                }
                 for _ in 0..count {
                     self.buffer.move_word_end(WordDelim::FineGrained);
                 }
@@ -263,6 +285,10 @@ impl App<'_> {
                 return;
             }
             VimMotion::BigWordEnd => {
+                if start >= self.buffer.buffer().len() {
+                    self.apply_operator_to_range(Some(start..start));
+                    return;
+                }
                 for _ in 0..count {
                     self.buffer.move_word_end(WordDelim::WhiteSpace);
                 }
@@ -277,19 +303,32 @@ impl App<'_> {
             VimMotion::FirstNonBlank => {
                 self.buffer.move_first_non_whitespace();
             }
-            VimMotion::EndOfLine => {
-                self.buffer.move_end_of_line();
-            }
             VimMotion::MatchingPair => {
-                self.buffer.move_matching_pair();
-                let end = self.buffer.right_move_pos();
-                self.buffer.try_move_cursor_to_byte_pos(start, false);
-                self.apply_operator_to_range(Some(start.min(end)..start.max(end)));
+                if !self.buffer.move_matching_pair() {
+                    self.vim_state.clear_pending();
+                    return;
+                }
+                let target = self.buffer.cursor_byte_pos();
+                if target >= start {
+                    let end = self.buffer.right_move_pos();
+                    self.buffer.try_move_cursor_to_byte_pos(start, false);
+                    self.apply_operator_to_range(Some(start..end));
+                } else {
+                    self.buffer.try_move_cursor_to_byte_pos(start, false);
+                    let start_end = self.buffer.right_move_pos();
+                    self.apply_operator_to_range(Some(target..start_end));
+                }
                 return;
             }
             VimMotion::FindForward(c) => {
                 self.vim_state.last_find = Some((VimPendingChar::FindForward, c));
-                self.buffer.find_char_forward(c);
+                for _ in 0..count {
+                    if !self.buffer.find_char_forward(c) {
+                        self.buffer.try_move_cursor_to_byte_pos(start, false);
+                        self.vim_state.clear_pending();
+                        return;
+                    }
+                }
                 let end = self.buffer.right_move_pos();
                 self.buffer.try_move_cursor_to_byte_pos(start, false);
                 self.apply_operator_to_range(Some(start..end));
@@ -297,11 +336,23 @@ impl App<'_> {
             }
             VimMotion::FindBackward(c) => {
                 self.vim_state.last_find = Some((VimPendingChar::FindBackward, c));
-                self.buffer.find_char_backward(c);
+                for _ in 0..count {
+                    if !self.buffer.find_char_backward(c) {
+                        self.buffer.try_move_cursor_to_byte_pos(start, false);
+                        self.vim_state.clear_pending();
+                        return;
+                    }
+                }
             }
             VimMotion::TillForward(c) => {
                 self.vim_state.last_find = Some((VimPendingChar::TillForward, c));
-                self.buffer.till_char_forward(c);
+                for _ in 0..count {
+                    if !self.buffer.till_char_forward(c) {
+                        self.buffer.try_move_cursor_to_byte_pos(start, false);
+                        self.vim_state.clear_pending();
+                        return;
+                    }
+                }
                 let end = self.buffer.right_move_pos();
                 self.buffer.try_move_cursor_to_byte_pos(start, false);
                 self.apply_operator_to_range(Some(start..end));
@@ -309,7 +360,13 @@ impl App<'_> {
             }
             VimMotion::TillBackward(c) => {
                 self.vim_state.last_find = Some((VimPendingChar::TillBackward, c));
-                self.buffer.till_char_backward(c);
+                for _ in 0..count {
+                    if !self.buffer.till_char_backward(c) {
+                        self.buffer.try_move_cursor_to_byte_pos(start, false);
+                        self.vim_state.clear_pending();
+                        return;
+                    }
+                }
             }
         }
         let end = self.buffer.cursor_byte_pos();
@@ -320,7 +377,6 @@ impl App<'_> {
 }
 
 /// Standard Vim motions for operators.
-#[allow(dead_code)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum VimMotion {
     Left,
@@ -333,7 +389,6 @@ pub enum VimMotion {
     BigWordEnd,
     StartOfLine,
     FirstNonBlank,
-    EndOfLine,
     MatchingPair,
     FindForward(char),
     FindBackward(char),
