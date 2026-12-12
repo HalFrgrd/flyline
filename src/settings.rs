@@ -317,6 +317,9 @@ pub struct Settings {
     pub auto_suggest: bool,
     /// Whether to show inline suggestions from auto tab completions.
     pub auto_suggest_inline: bool,
+    /// Whether to preview the selected completion inline in the command line.
+    #[serde(rename = "suggestions.inline_preview")]
+    pub inline_preview: bool,
     /// Whether to show last modification timestamps for Git references (branches, tags, stashes).
     #[serde(rename = "suggestions.git_ref_mtime")]
     pub git_ref_mtime: bool,
@@ -422,6 +425,7 @@ impl Default for Settings {
             show_inline_history: true,
             auto_suggest: true,
             auto_suggest_inline: true,
+            inline_preview: true,
             git_ref_mtime: true,
             flycomp: flycomp::FlycompSettings::default(),
             suggestion_sort_order: SuggestionSortOrder::default(),
