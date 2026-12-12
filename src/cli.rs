@@ -101,9 +101,6 @@ struct FlylineArgs {
     /// Show animations
     #[arg(long = "show-animations", default_missing_value = "true", num_args = 0..=1)]
     show_animations: Option<bool>,
-    /// Preview the selected completion in italics in the command line (default true).
-    #[arg(long, default_missing_value = "true", num_args = 0..=1)]
-    preview: Option<bool>,
     /// Run matrix animation in the terminal background. Use `on` to always show it, `off` to
     /// disable it, or an integer number of seconds to show it after that many seconds of
     /// inactivity (no keypress or mouse event). Defaults to `off`; passing the flag without a
@@ -644,6 +641,9 @@ enum Commands {
         /// Enable or disable background completions strictly for inline ghost text (no popup menu).
         #[arg(long = "auto-suggest-inline", default_missing_value = "true", num_args = 0..=1)]
         auto_suggest_inline: Option<bool>,
+        /// Preview the selected completion in italics in the command line (default true).
+        #[arg(long = "inline-preview", default_missing_value = "true", num_args = 0..=1)]
+        inline_preview: Option<bool>,
         /// Enable or disable showing modification times for Git references (branches, tags, stashes). Default is `true`.
         #[arg(
             long = "git-ref-mtime",
@@ -1117,10 +1117,6 @@ pub(crate) fn call(words: *const bash_symbols::WordList) -> c_int {
             if let Some(enabled) = parsed.show_animations {
                 log::info!("Animations disabled: {}", enabled);
                 settings.show_animations = enabled;
-            }
-
-            if let Some(enabled) = parsed.preview {
-                settings.preview = enabled;
             }
 
             if let Some(val) = parsed.matrix_animation {
@@ -1636,6 +1632,7 @@ pub(crate) fn call(words: *const bash_symbols::WordList) -> c_int {
                     subcommand,
                     auto_suggest,
                     auto_suggest_inline,
+                    inline_preview,
                     git_ref_mtime,
                     use_flycomp,
                     sort_order,
@@ -1667,6 +1664,10 @@ pub(crate) fn call(words: *const bash_symbols::WordList) -> c_int {
                     if let Some(enabled) = auto_suggest_inline {
                         log::info!("Auto tab-completion inline suggestions set to {}", enabled);
                         settings.auto_suggest_inline = enabled;
+                    }
+                    if let Some(enabled) = inline_preview {
+                        log::info!("Suggestion inline preview set to {}", enabled);
+                        settings.inline_preview = enabled;
                     }
                     if let Some(enabled) = git_ref_mtime {
                         log::info!("Git reference modification time display set to {}", enabled);
@@ -2378,27 +2379,45 @@ mod tests {
 
     #[test]
     fn test_completion_preview_cli() {
-        assert!(settings::Settings::default().preview);
-        assert_eq!(
-            FlylineArgs::try_parse_from(["flyline"]).unwrap().preview,
-            None
-        );
-        for args in [
-            vec!["flyline", "--preview"],
-            vec!["flyline", "--preview", "true"],
-        ] {
-            assert_eq!(
-                FlylineArgs::try_parse_from(args).unwrap().preview,
-                Some(true)
-            );
+        assert!(settings::Settings::default().inline_preview);
+        assert!(FlylineArgs::try_parse_from(["flyline", "--preview"]).is_err());
+
+        let parsed =
+            FlylineArgs::try_parse_from(["flyline", "suggestions", "--auto-suggest", "true"])
+                .unwrap();
+        match parsed.command {
+            Some(Commands::Suggestions { inline_preview, .. }) => {
+                assert_eq!(inline_preview, None);
+            }
+            _ => panic!("expected Suggestions command"),
         }
-        assert_eq!(
-            FlylineArgs::try_parse_from(["flyline", "--preview", "false"])
-                .unwrap()
-                .preview,
-            Some(false)
+
+        for args in [
+            vec!["flyline", "suggestions", "--inline-preview"],
+            vec!["flyline", "suggestions", "--inline-preview", "true"],
+        ] {
+            match FlylineArgs::try_parse_from(args).unwrap().command {
+                Some(Commands::Suggestions { inline_preview, .. }) => {
+                    assert_eq!(inline_preview, Some(true));
+                }
+                _ => panic!("expected Suggestions command"),
+            }
+        }
+
+        match FlylineArgs::try_parse_from(["flyline", "suggestions", "--inline-preview", "false"])
+            .unwrap()
+            .command
+        {
+            Some(Commands::Suggestions { inline_preview, .. }) => {
+                assert_eq!(inline_preview, Some(false));
+            }
+            _ => panic!("expected Suggestions command"),
+        }
+
+        assert!(
+            FlylineArgs::try_parse_from(["flyline", "suggestions", "--inline-preview", "invalid"])
+                .is_err()
         );
-        assert!(FlylineArgs::try_parse_from(["flyline", "--preview", "invalid"]).is_err());
     }
 
     #[test]

@@ -60,7 +60,11 @@ class Shell:
             f"--auto-suggest {str(automatic).lower()} "
             f"--auto-suggest-inline {str(inline).lower()}\n"
             "flyline editor --show-inline-history false\n"
-            + (f"flyline --preview {str(preview).lower()}\n" if preview is not None else "")
+            + (
+                f"flyline suggestions --inline-preview {str(preview).lower()}\n"
+                if preview is not None
+                else ""
+            )
             + "flyline key bind Ctrl+g 'always=submitOrNewline'\n"
             "flyline key bind Ctrl+y 'tabCompletionAvailable=tabCompletionAcceptAll'\n"
             "flyline key bind Ctrl+t 'tabCompletionEntrySelected=tabCompletionAcceptEntry'\n"

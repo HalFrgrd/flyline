@@ -462,8 +462,8 @@ Use Tab to browse, Enter to accept the completion, or Escape to dismiss the prev
 Previews are enabled by default:
 
 ```bash
-flyline --preview false  # disable
-flyline --preview        # enable
+flyline suggestions --inline-preview false  # disable
+flyline suggestions --inline-preview        # enable
 ```
 
 ### Intellisense style auto suggestions

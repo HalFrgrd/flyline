@@ -28,7 +28,7 @@ impl App<'_> {
     /// Shared by rendering and key contexts so hidden history suggestions can
     /// never override the completion currently shown in the command line.
     pub(super) fn completion_preview(&self) -> Option<CompletionPreview> {
-        if !self.mode.is_running() || !crate::settings().preview {
+        if !self.mode.is_running() || !crate::settings().inline_preview {
             return None;
         }
         let ContentMode::TabCompletion(active) = &self.content_mode else {

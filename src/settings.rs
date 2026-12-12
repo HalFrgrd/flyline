@@ -305,8 +305,6 @@ pub struct Settings {
     pub tutorial_step: TutorialStep,
     /// Whether to show all animations (cursor movement, cursor fading, dynamic time).
     pub show_animations: bool,
-    /// Whether to preview the selected completion in the command line.
-    pub preview: bool,
     /// Whether to show inline history suggestions.
     pub show_inline_history: bool,
     /// Whether to show metadata (index and timestamp) for inline history suggestions.
@@ -319,6 +317,9 @@ pub struct Settings {
     pub auto_suggest: bool,
     /// Whether to show inline suggestions from auto tab completions.
     pub auto_suggest_inline: bool,
+    /// Whether to preview the selected completion inline in the command line.
+    #[serde(rename = "suggestions.inline_preview")]
+    pub inline_preview: bool,
     /// Whether to show last modification timestamps for Git references (branches, tags, stashes).
     #[serde(rename = "suggestions.git_ref_mtime")]
     pub git_ref_mtime: bool,
@@ -421,10 +422,10 @@ impl Default for Settings {
             run_tutorial: false,
             tutorial_step: TutorialStep::default(),
             show_animations: true,
-            preview: true,
             show_inline_history: true,
             auto_suggest: true,
             auto_suggest_inline: true,
+            inline_preview: true,
             git_ref_mtime: true,
             flycomp: flycomp::FlycompSettings::default(),
             suggestion_sort_order: SuggestionSortOrder::default(),
