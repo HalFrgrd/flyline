@@ -1,5 +1,12 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
-  <rect width="32" height="32" rx="4" fill="#080808"/>
-  <path fill="#5c5c5c" d="M4 7h4v3h-4ZM14 7h12v3h-12ZM6 10h2v3h-2ZM24 10h2v3h-2ZM6 13h2v3h-2ZM6 16h2v3h-2ZM14 16h6v3h-6ZM6 19h2v3h-2ZM18 19h2v3h-2ZM4 25h10v3h-10Z"/>
-  <path fill="#f5f5f5" d="M6 4h22v3h-22ZM8 7h6v3h-6ZM26 7h2v3h-2ZM8 10h6v3h-6ZM20 10h2v3h-2ZM8 13h14v3h-14ZM8 16h6v3h-6ZM20 16h2v3h-2ZM8 19h6v3h-6ZM6 22h10v3h-10Z"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="2 2 28 28">
+  <style>
+    .solid { fill: #111111; }
+    .shade { fill: #8a8a8a; }
+    @media (prefers-color-scheme: dark) {
+      .solid { fill: #f5f5f5; }
+      .shade { fill: #737373; }
+    }
+  </style>
+  <path class="shade" d="M4 7h4v3h-4ZM14 7h12v3h-12ZM6 10h2v3h-2ZM24 10h2v3h-2ZM6 13h2v3h-2ZM6 16h2v3h-2ZM14 16h6v3h-6ZM6 19h2v3h-2ZM18 19h2v3h-2ZM4 25h10v3h-10Z"/>
+  <path class="solid" d="M6 4h22v3h-22ZM8 7h6v3h-6ZM26 7h2v3h-2ZM8 10h6v3h-6ZM20 10h2v3h-2ZM8 13h14v3h-14ZM8 16h6v3h-6ZM20 16h2v3h-2ZM8 19h6v3h-6ZM6 22h10v3h-10Z"/>
 </svg>
