@@ -231,6 +231,14 @@ pub struct SubshellHandle<T> {
 
 impl<T> Drop for SubshellHandle<T> {
     fn drop(&mut self) {
+        // The child calls `setsid()`, so it leads its own process group whose
+        // id equals its pid. Kill the whole group, not just the child: bash
+        // completion functions run inside the subshell can spawn their own
+        // processes (e.g. a `command_not_found_handle` that waits forever),
+        // and killing only the subshell would orphan them and leave them
+        // spinning (see issue #1086). If the child has not reached `setsid()`
+        // yet, `killpg` fails harmlessly and the direct `kill` below covers it.
+        let _ = nix::sys::signal::killpg(self.pid, nix::sys::signal::Signal::SIGKILL);
         let _ = nix::sys::signal::kill(self.pid, nix::sys::signal::Signal::SIGKILL);
         let _ = nix::sys::wait::waitpid(self.pid, None);
         close_fd(self.receiver.payload_fd());
