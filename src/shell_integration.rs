@@ -300,7 +300,10 @@ pub fn write_escape_codes_to(
                 rel_pos.dy,
                 code
             );
-            write!(queue, "{}", Csi::Cursor(Cursor::SaveCursor))?;
+            // DECSC/DECRC (ESC 7 / ESC 8) instead of CSI s / CSI u: the latter
+            // is not implemented by every terminal (e.g. mosh) and is ambiguous
+            // with DECSLRM when left/right margin mode is on.
+            queue.write_all(b"\x1b7")?;
             if rel_pos.dy < 0 {
                 write!(queue, "{}", Csi::Cursor(Cursor::Up((-rel_pos.dy) as u32)))?;
             } else if rel_pos.dy > 0 {
@@ -315,7 +318,7 @@ pub fn write_escape_codes_to(
             )?;
             log::trace!("Writing escape code: {:?}", code);
             write!(queue, "{}", code)?;
-            write!(queue, "{}", Csi::Cursor(Cursor::RestoreCursor))?;
+            queue.write_all(b"\x1b8")?;
         } else {
             log::trace!("Writing escape code: {:?}", code);
             write!(queue, "{}", code)?;
@@ -323,4 +326,40 @@ pub fn write_escape_codes_to(
     }
     queue.flush()?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::content::RelativePosition;
+
+    fn render(code: EscapeCodes) -> String {
+        let mut out = Vec::new();
+        write_escape_codes_to(&mut out, &[code]).unwrap();
+        String::from_utf8(out).unwrap()
+    }
+
+    #[test]
+    fn prompt_position_marks_use_decsc_decrc() {
+        let out = render(EscapeCodes::PromptStart {
+            rel_pos: RelativePosition { col: 0, dy: -2 },
+        });
+        assert!(out.starts_with("\x1b7"));
+        assert!(out.ends_with("\x1b8"));
+        assert!(out.contains("\x1b[2A"));
+        assert!(!out.contains("\x1b[s"));
+        assert!(!out.contains("\x1b[u"));
+    }
+
+    #[test]
+    fn vsc_prompt_position_marks_use_decsc_decrc() {
+        let out = render(EscapeCodes::VscPromptEnd {
+            rel_pos: RelativePosition { col: 3, dy: 1 },
+        });
+        assert!(out.starts_with("\x1b7"));
+        assert!(out.ends_with("\x1b8"));
+        assert!(out.contains("\x1b[1B"));
+        assert!(!out.contains("\x1b[s"));
+        assert!(!out.contains("\x1b[u"));
+    }
 }
