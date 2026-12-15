@@ -50,6 +50,12 @@ source <(curl -sSfL https://flyline.sh/install)
 ```
 On macOS you must first install a version of Bash that supports custom builtins: `brew install bash`
 
+
+<details>
+<summary><strong>Other installation options</strong></summary>
+
+<a id="other-installation-options"></a>
+
 ### Homebrew
 
 On macOS and Linux, you can install via [Homebrew](https://formulae.brew.sh/formula/flyline):
@@ -69,13 +75,20 @@ paru -S flyline
 
 ### Nix / NixOS
 
-The flake provides a package, a development shell, and a NixOS module. The
-module installs Flyline through the system closure and loads that exact store
-path into interactive Bash; it does not modify `.bashrc` or run an installer.
+Flyline is available in [Nixpkgs (`nixos-unstable`)](https://search.nixos.org/packages?channel=unstable&query=flyline#show=flyline). Add `pkgs.flyline` to your NixOS configuration and load it in interactive Bash:
+
+```nix
+environment.systemPackages = [ pkgs.flyline ];
+programs.bash.interactiveShellInit = ''
+  enable -f ${pkgs.flyline}/lib/libflyline.so flyline
+'';
+```
+
+Alternatively, this repository's flake provides a package, a development shell, and a NixOS module. The module installs Flyline through the system closure and loads that exact store path into interactive Bash; it does not modify `.bashrc` or run an installer.
 
 Add the input to your system flake:
 
-```nixn
+```nix
 inputs.flyline.url = "github:HalFrgrd/flyline";
 ```
 
@@ -111,9 +124,7 @@ enable flyline 2>/dev/null || enable -f /path/to/flyline_checkout/target/debug/l
 flyline run-tutorial
 ```
 
-
-<details>
-<summary><strong>Installation notes</strong></summary>
+### Notes
 
 Disable flyline with `enable -d flyline`.
 

@@ -330,6 +330,24 @@ body {
   transform: rotate(90deg);
 }
 
+.other-install {
+  margin: 0;
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+
+.other-install a {
+  color: var(--muted);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  text-decoration-color: #6e6e6e;
+}
+
+.other-install a:hover {
+  color: var(--text);
+  text-decoration-color: var(--text);
+}
+
 .script-panel {
   margin-top: 0.5rem;
   border: 1px solid var(--border);
