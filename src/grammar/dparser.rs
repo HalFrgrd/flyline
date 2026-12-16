@@ -529,7 +529,10 @@ impl DParser {
                 | TokenKind::For
                 | TokenKind::While
                 | TokenKind::Until
-                    if Self::nested_opening_satisfied(&token, nestings.last().map(|(_, k)| k)) =>
+                    if Self::nested_opening_satisfied(&token, nestings.last().map(|(_, k)| k))
+                        // A `(` where a command would start opens a subshell: `(cd /; ls)`.
+                        || (token.kind == TokenKind::LParen
+                            && self.current_command_range.is_none()) =>
                 {
                     let depth = nestings.len();
                     self.tokens[idx].annotations.opening = Some(OpeningState::Unmatched);
@@ -1418,6 +1421,34 @@ mod tests {
         let mut parser = DParser::from(input);
         parser.walk_to_cursor(input.len());
         assert_eq!(parser.get_current_command_str(), r#"echo $(( bar )) "#);
+    }
+
+    #[test]
+    fn test_subshell_command_word() {
+        for (input, command) in [
+            ("(echo hi)", "echo"),
+            ("( echo hi )", "echo"),
+            ("echo a; (cd /; ls)", "cd"),
+        ] {
+            let mut parser = DParser::from(input);
+            parser.walk_to_end();
+            let tokens = parser.tokens();
+
+            let lparen = tokens.iter().position(|t| t.token.value == "(").unwrap();
+            assert_eq!(tokens[lparen].annotations.command_word, None);
+            assert!(matches!(
+                tokens[lparen].annotations.opening,
+                Some(OpeningState::Matched(_))
+            ));
+            let command_token = tokens[lparen..]
+                .iter()
+                .find(|t| t.token.value == command)
+                .unwrap();
+            assert_eq!(
+                command_token.annotations.command_word,
+                Some(command.to_string())
+            );
+        }
     }
 
     #[test]
