@@ -569,9 +569,7 @@ impl App<'_> {
 
         content.prompt_start = Some(content.cursor_position());
 
-        let leader_active = self
-            .leader_key_active_at
-            .is_some_and(|t| t.elapsed() < std::time::Duration::from_millis(1000));
+        let leader_active = self.leader_key_active();
 
         let (mut lprompt, rprompt, fill_span, prompt_ruler) = self.prompt_manager.get_ps1_lines(
             crate::settings().show_animations,
