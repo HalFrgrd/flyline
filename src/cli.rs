@@ -358,6 +358,13 @@ enum Commands {
     ///
     /// When Alt+Enter is pressed, flyline invokes COMMAND with the current buffer
     /// (optionally prepended by SYSTEM_PROMPT) as the final argument.
+    /// With SYSTEM_PROMPT set, a context block goes between the two. The block
+    /// holds the working directory, the last history entry and the last exit
+    /// status ($?). The agent process also gets FLYLINE_LAST_COMMAND and
+    /// FLYLINE_LAST_EXIT_STATUS in its environment. FLYLINE_LAST_COMMAND is
+    /// empty when history is empty. The last history entry can come from
+    /// another session. Flyline sends it to COMMAND, which often uses a hosted
+    /// model.
     ///
     /// When --trigger-prefix is set, pressing Enter also activates agent mode
     /// if the buffer starts with the given prefix (the prefix is stripped before
@@ -377,7 +384,8 @@ enum Commands {
     )]
     AgentMode {
         /// Optional system prompt prepended to the buffer.
-        /// The subprocess receives "<system-prompt>\n<buffer>" as its final argument.
+        /// The subprocess receives "<system-prompt>\n<context>...</context>\n<buffer>"
+        /// as its final argument.
         #[arg(long = "system-prompt")]
         system_prompt: Option<String>,
         /// Optional trigger prefix. When set, pressing Enter with a buffer that
