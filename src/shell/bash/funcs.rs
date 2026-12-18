@@ -832,6 +832,7 @@ pub fn resolve_completion_script_path(
     let poss_alias = find_alias(command_word);
     let alias_def = poss_alias
         .as_deref()
+        .map(crate::dparser::skip_leading_assignments)
         .filter(|alias| !alias.is_empty())
         .unwrap_or(command_word);
     let cmd_word = alias_def

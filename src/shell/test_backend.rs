@@ -47,6 +47,7 @@ impl TestBackend {
         aliases.insert("gst".to_string(), "git status".to_string());
         aliases.insert("gcm".to_string(), "git commit -m".to_string());
         aliases.insert("gd".to_string(), "git diff".to_string());
+        aliases.insert("gdnp".to_string(), "GIT_PAGER=cat git diff".to_string());
 
         Self {
             cwd: RwLock::new(pwd),
@@ -620,6 +621,7 @@ impl ShellBackend for TestBackend {
         let poss_alias = self.find_alias(command_word);
         let alias_def = poss_alias
             .as_deref()
+            .map(crate::dparser::skip_leading_assignments)
             .filter(|alias| !alias.is_empty())
             .unwrap_or(command_word);
         let cmd_word = alias_def
