@@ -1978,6 +1978,7 @@ impl<'a> App<'a> {
         let poss_alias = shell::backend().find_alias(&command_word);
         let alias_def = poss_alias
             .as_deref()
+            .map(dparser::skip_leading_assignments)
             .filter(|alias| !alias.is_empty())
             .unwrap_or(&command_word);
         let alias_expanded_command_word = alias_def

@@ -1350,6 +1350,37 @@ impl DParser {
     }
 }
 
+/// Returns `command` without the `NAME=value` words before its command name,
+/// e.g. `TERM=xterm-256color ssh -v` gives `ssh -v`. Returns an empty string
+/// if `command` is only assignments.
+pub fn skip_leading_assignments(command: &str) -> &str {
+    let mut parser = DParser::from(command);
+    parser.walk_to_end();
+    let tokens = parser.tokens();
+
+    let mut in_assignment = false;
+    let mut idx = 0;
+    while let Some(token) = tokens.get(idx) {
+        if token.token.kind.is_whitespace() {
+            in_assignment = false;
+        } else if !in_assignment {
+            in_assignment = token.annotations.is_env_var
+                && tokens
+                    .get(idx + 1)
+                    .is_some_and(|next| next.token.kind == TokenKind::Assignment);
+            if !in_assignment {
+                return &command[token.token.byte_range().start..];
+            }
+        }
+        // Step over quoted or substituted values, e.g. `$(date +%s)` in `FOO=$(date +%s) cmd`.
+        idx = match token.annotations.opening {
+            Some(OpeningState::Matched(close_idx)) => close_idx + 1,
+            _ => idx + 1,
+        };
+    }
+    ""
+}
+
 // Implicitly tested by command acceptance and tab_completion_context
 // Just a few tests here
 /// Whether `word` is a shell variable name and nothing more: letters, digits and underscores,
@@ -2283,6 +2314,23 @@ mod tests {
             tokens[foo_idx].annotations.command_word,
             Some("foo".to_string())
         );
+    }
+
+    #[test]
+    fn test_skip_leading_assignments() {
+        assert_eq!(skip_leading_assignments("TERM=xterm-256color ssh"), "ssh");
+        assert_eq!(skip_leading_assignments("A=1 B=2 git diff"), "git diff");
+        assert_eq!(
+            skip_leading_assignments(r#"LESS="-R -S" less -N"#),
+            "less -N"
+        );
+        assert_eq!(skip_leading_assignments("FOO='a b' cmd"), "cmd");
+        assert_eq!(
+            skip_leading_assignments("FOO=$(date +%s) cmd arg"),
+            "cmd arg"
+        );
+        assert_eq!(skip_leading_assignments("ls -la | less"), "ls -la | less");
+        assert_eq!(skip_leading_assignments("FOO=1"), "");
     }
 
     #[test]
