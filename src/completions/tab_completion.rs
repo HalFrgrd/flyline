@@ -9,6 +9,7 @@ use crate::active_suggestions::{
 };
 use crate::app::{App, ContentMode, FlycompPromptSelection};
 use crate::content::{FuzzyMatchThreshold, ansi_string_to_spans, fuzzy_match_with_threshold};
+use crate::dparser::skip_leading_assignments;
 use crate::globbing::PathPatternExpansion;
 use crate::grammar::QuoteType;
 use crate::iter_first_last::FirstLast;
@@ -60,6 +61,7 @@ fn run_comp_spec_completion(
     );
     let alias_def = poss_alias
         .as_deref()
+        .map(skip_leading_assignments)
         .filter(|alias| !alias.is_empty())
         .unwrap_or(initial_command_word);
     let alias_expanded_completion_context = completion_context
@@ -1725,6 +1727,23 @@ mod tab_completion_tests {
             let outcome = apply_tab_complete_to_buffer(&mut buffer, &builder, &wuc);
             assert!(matches!(outcome, TabCompleteBufferOutcome::SoloAccepted));
             assert_eq!(buffer.buffer(), "gd --staged ");
+        }
+
+        #[test]
+        fn alias_with_leading_assignment_completes_like_the_command() {
+            // `gdnp` is aliased to `GIT_PAGER=cat git diff`. The assignment
+            // is skipped, so the completions come from `git` as for `gd`.
+            cd_to_example_fs();
+            let mut buffer = TextBuffer::new("gdnp --stag");
+            let comp_context =
+                get_completion_context(buffer.buffer(), buffer.cursor_byte_pos());
+            let wuc = comp_context.word_under_cursor.clone();
+            let builder = gen_completions_internal(&comp_context, false, false).expect("some completions");
+            assert_eq!(builder.comp_type, CompType::CommandComp { command_word: "gdnp".to_string() });
+            assert_eq!(builder.len(), 1, "expected solo suggestion, got {:?}", builder.processed);
+            let outcome = apply_tab_complete_to_buffer(&mut buffer, &builder, &wuc);
+            assert!(matches!(outcome, TabCompleteBufferOutcome::SoloAccepted));
+            assert_eq!(buffer.buffer(), "gdnp --staged ");
         }
 
         // ------- filename completion against tests/example_fs ------------
