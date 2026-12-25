@@ -9,57 +9,13 @@ pub use crate::path::EXECUTABLES_ON_PATH;
 pub use crate::shell::CommandWordInfo;
 use anyhow::Result;
 
+use crate::stdout_capture::with_redirected_stdout;
 use libc::c_char;
 use libc::c_int;
 use std::collections::{HashMap, HashSet};
 
-use std::io::Read;
-
-use std::os::unix::io::FromRawFd;
 use std::path::Path;
 use std::sync::Mutex;
-
-fn with_redirected_stdout<F, R>(func: F) -> (R, String)
-where
-    F: FnOnce() -> R,
-{
-    // Create a pipe to capture stdout
-    let (read_fd, write_fd) = unsafe {
-        let mut fds: [c_int; 2] = [0; 2];
-        libc::pipe(fds.as_mut_ptr());
-        (fds[0], fds[1])
-    };
-
-    // Save original stdout
-    let original_stdout = unsafe { libc::dup(libc::STDOUT_FILENO) };
-
-    // Redirect stdout to write end of pipe
-    unsafe {
-        libc::dup2(write_fd, libc::STDOUT_FILENO);
-        libc::close(write_fd);
-    };
-
-    // Call the provided function
-    let result = func();
-
-    // Flush stdout to ensure all data is written to pipe
-    unsafe { libc::fflush(std::ptr::null_mut()) };
-
-    // Restore original stdout
-    unsafe {
-        libc::dup2(original_stdout, libc::STDOUT_FILENO);
-        libc::close(original_stdout);
-    };
-
-    // Read from pipe
-    let mut output = String::new();
-    unsafe {
-        let mut read_file = std::fs::File::from_raw_fd(read_fd);
-        read_file.read_to_string(&mut output).unwrap();
-    };
-
-    (result, output.to_string())
-}
 
 pub fn find_alias(cmd: &str) -> Option<String> {
     let _guard = super::symbols::BASH_LOCK.lock();
