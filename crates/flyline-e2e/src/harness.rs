@@ -20,6 +20,7 @@ const CLEARED_ENV_VARS: &[&str] = &[
     "BYOBU_CONFIG_DIR",
     "TERM_PROGRAM",
     "TERM_PROGRAM_VERSION",
+    "VSCODE_NONCE",
     "NO_COLOR",
     "COLUMNS",
     "LINES",

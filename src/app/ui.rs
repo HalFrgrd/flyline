@@ -39,12 +39,30 @@ impl DrawnContent {
         })
     }
 
+    fn relative_to_frame_cursor(&self, pos: Coord) -> Option<RelativePosition> {
+        let cursor = self.contents.term_cursor_pos?;
+        if !self.content_visible_row_range.contains(&pos.row)
+            || !self.content_visible_row_range.contains(&cursor.row)
+        {
+            return None;
+        }
+        Some(RelativePosition::relative_to(pos, cursor))
+    }
+
+    pub fn prompt_start_coord(&self) -> Option<Coord> {
+        self.contents.prompt_start
+    }
+
+    pub fn prompt_end_coord(&self) -> Option<Coord> {
+        self.contents.prompt_end
+    }
+
     pub fn prompt_start_relative(&self) -> Option<RelativePosition> {
-        self.contents.prompt_start_relative()
+        self.relative_to_frame_cursor(self.contents.prompt_start?)
     }
 
     pub fn prompt_end_relative(&self) -> Option<RelativePosition> {
-        self.contents.prompt_end_relative()
+        self.relative_to_frame_cursor(self.contents.prompt_end?)
     }
 
     pub fn get_tagged_cell(&self, term_em_x: u16, term_em_y: u16) -> Option<(Tag, Tag)> {
@@ -567,8 +585,6 @@ impl App<'_> {
             );
         }
 
-        content.prompt_start = Some(content.cursor_position());
-
         let leader_active = self
             .leader_key_active_at
             .is_some_and(|t| t.elapsed() < std::time::Duration::from_millis(1000));
@@ -677,6 +693,7 @@ impl App<'_> {
                 }
             }
         }
+        content.prompt_start = Some(content.cursor_position());
         for (_, is_last, either_or_both) in
             lprompt.iter().zip_longest(rprompt.iter()).flag_first_last()
         {
@@ -1648,10 +1665,29 @@ impl App<'_> {
     }
 
     /// Preserve the hidden part of a submitted command in terminal scrollback.
+    #[cfg(test)]
     pub(super) fn publish_submitted_prefix<B: ratatui::backend::Backend>(
         terminal: &mut ratatui::Terminal<B>,
         content: &Contents,
     ) -> std::result::Result<(), B::Error> {
+        Self::publish_submitted_prefix_with_row_hook(terminal, content, |_, _| Ok(())).map(|_| ())
+    }
+
+    /// Preserve the hidden part of a submitted command in terminal scrollback,
+    /// invoking `on_prefix_row` on each published row before it is scrolled up.
+    ///
+    /// Returns `Ok(true)` if the hidden prefix was published (clearing and
+    /// resetting the inline viewport), or `Ok(false)` if no prefix needed
+    /// publishing.
+    pub(super) fn publish_submitted_prefix_with_row_hook<B, F>(
+        terminal: &mut ratatui::Terminal<B>,
+        content: &Contents,
+        mut on_prefix_row: F,
+    ) -> std::result::Result<bool, B::Error>
+    where
+        B: ratatui::backend::Backend,
+        F: FnMut(&mut B, u16) -> std::result::Result<(), B::Error>,
+    {
         let area = terminal.get_frame().area();
         let size = terminal.backend().size()?;
         let visible = content.get_row_range_to_show(area.height);
@@ -1663,7 +1699,7 @@ impl App<'_> {
             || visible.start == 0
             || visible.end != content.height()
         {
-            return Ok(());
+            return Ok(false);
         }
 
         // Clear only the current viewport and invalidate Ratatui's previous frame.
@@ -1689,6 +1725,7 @@ impl App<'_> {
                         .map(|(column, cell)| (column as u16, screen_row, &cell.cell)),
                 )?;
             }
+            on_prefix_row(backend, index as u16)?;
             backend.append_lines(1)?;
         }
 
@@ -1699,7 +1736,7 @@ impl App<'_> {
         backend.flush()?;
         terminal.reset_inline_cursor();
         terminal.set_viewport_top(0);
-        Ok(())
+        Ok(true)
     }
 
     fn render_user_suggestions(
@@ -3189,5 +3226,56 @@ mod tests {
         App::publish_submitted_prefix(&mut terminal, &scrollback_contents(&["one", "two"]))
             .unwrap();
         terminal.backend().assert_scrollback_empty();
+    }
+
+    #[test]
+    fn drawn_content_prompt_relative_clips_to_visible_row_range() {
+        let make_contents = |prompt_row: u16, cursor_row: u16| {
+            let mut contents = scrollback_contents(&[
+                "P> l1", "l2", "l3", "l4", "l5", "l6", "l7", "l8", "l9", "l10",
+            ]);
+            contents.prompt_start = Some(Coord::new(prompt_row, 0));
+            contents.prompt_end = Some(Coord::new(prompt_row, 3));
+            contents.term_cursor_pos = Some(Coord::new(cursor_row, 2));
+            contents
+        };
+
+        // When the viewport is scrolled down (rows 2..10), row 0 is off-screen so
+        // prompt_start_relative / prompt_end_relative must return None instead of
+        // emitting a clamped negative dy.
+        let scrolled = DrawnContent {
+            contents: make_contents(0, 9),
+            viewport_start: Some(0),
+            content_visible_row_range: 2..10,
+        };
+        assert_eq!(scrolled.prompt_start_relative(), None);
+        assert_eq!(scrolled.prompt_end_relative(), None);
+        assert_eq!(scrolled.prompt_start_coord(), Some(Coord::new(0, 0)));
+        assert_eq!(scrolled.prompt_end_coord(), Some(Coord::new(0, 3)));
+
+        // When both prompt and cursor are inside the visible range, dy is exact.
+        let visible = DrawnContent {
+            contents: make_contents(0, 4),
+            viewport_start: Some(0),
+            content_visible_row_range: 0..8,
+        };
+        assert_eq!(
+            visible.prompt_start_relative(),
+            Some(RelativePosition { col: 0, dy: -4 })
+        );
+        assert_eq!(
+            visible.prompt_end_relative(),
+            Some(RelativePosition { col: 3, dy: -4 })
+        );
+
+        // When the cursor itself is outside the visible range (e.g. focus_row scrolled),
+        // return None rather than computing dy against a clamped cursor row.
+        let cursor_offscreen = DrawnContent {
+            contents: make_contents(3, 9),
+            viewport_start: Some(0),
+            content_visible_row_range: 2..8,
+        };
+        assert_eq!(cursor_offscreen.prompt_start_relative(), None);
+        assert_eq!(cursor_offscreen.prompt_end_relative(), None);
     }
 }

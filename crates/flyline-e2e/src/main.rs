@@ -1,6 +1,7 @@
 //! `evp`-backed end-to-end test runner for `flyline`.
 
 mod harness;
+mod osc_trace;
 mod recording;
 mod tests;
 
