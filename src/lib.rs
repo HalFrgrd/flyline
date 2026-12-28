@@ -54,6 +54,7 @@ mod settings;
 pub(crate) use settings::settings;
 pub mod shell;
 mod shell_integration;
+mod stdout_capture;
 pub(crate) mod subshell_ipc;
 pub mod term_info;
 mod tutorial;
