@@ -120,6 +120,12 @@ pub(crate) const CHANGELOG: &str = r#"# Changelog
 ## v1.11.0 (2026-11-16)
 - **Directory-aware inline suggestions**: Inline history suggestions prefer commands previously run in the current directory with the JSONL history backend (`flyline editor --inline-history-prefer`).
 - **Word-part movement actions**: Added `Strict` and `FarSide` word-part movement and selection actions (e.g. `moveRightOneWordPartStrict`, `moveRightOneWordPartFarSide`) to stop at all punctuation boundaries.
+
+## v1.12.0 (2026-12-28)
+- **Inline completion previews**: Selected tab completions are now previewed inline in italics on the command line as you browse (enabled by default; toggle with `flyline suggestions --inline-preview`).
+- **Terminal rendering fixes**: Fixed duplicate prompts stacking on terminal resize (e.g. in `foot`) and prompt misalignment under `mosh`.
+- **Completion & syntax fixes**: Fixed tab completion for aliases starting with variable assignments (e.g. `TERM=... cmd`) and syntax highlighting for subshell commands like `(echo hi)`.
+- **Stability & agent mode fixes**: Fixed hangs when referencing large shell variables, crashes when unloading flyline (`enable -d flyline`) in startup files, leftover completion processes, and agent mode stealing terminal keystrokes.
 "#;
 
 pub(crate) fn pretty_changelog() -> String {
