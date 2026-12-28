@@ -117,7 +117,7 @@ struct FlylineArgs {
     #[arg(long = "set-mouse-mode", value_name = "MODE", hide = true)]
     mouse_mode: Option<settings::MouseMode>,
     /// Send shell integration escape codes (OSC 133 / OSC 633): none, only-prompt-pos, or full
-    #[arg(long = "send-shell-integration-codes", default_missing_value = "only-prompt-pos", num_args = 0..=1)]
+    #[arg(long = "send-shell-integration-codes", default_missing_value = "full", num_args = 0..=1)]
     send_shell_integration_codes: Option<settings::ShellIntegrationLevel>,
     /// Whether to request the use of extended (kitty-protocol) keyboard codes during startup.
     /// Enabled by default; pass `--enable-extended-key-codes false` to

@@ -4,6 +4,7 @@ use anyhow::{Result, bail};
 use regex_lite::Regex;
 
 use crate::harness::{E2eConfig, SessionBuilder, SessionRun, TestContext};
+use crate::osc_trace::OscTrace;
 
 /// Descriptor for a single E2E test case.
 pub struct TestCase {
@@ -184,6 +185,26 @@ pub fn all_tests() -> &'static [TestCase] {
             name: "syntax_highlighting_valid_vs_invalid_command",
             min_bash: None,
             run: test_syntax_highlighting_valid_vs_invalid_command,
+        },
+        TestCase {
+            name: "shell_integration_multiline_no_duplicate_prompt_marks",
+            min_bash: None,
+            run: test_shell_integration_multiline_no_duplicate_prompt_marks,
+        },
+        TestCase {
+            name: "shell_integration_tall_command_does_not_clamp_prompt_marks",
+            min_bash: None,
+            run: test_shell_integration_tall_command_does_not_clamp_prompt_marks,
+        },
+        TestCase {
+            name: "shell_integration_prompt_ruler_and_d_ordering",
+            min_bash: None,
+            run: test_shell_integration_prompt_ruler_and_d_ordering,
+        },
+        TestCase {
+            name: "shell_integration_vscode_lifecycle_and_multiplexer_override",
+            min_bash: None,
+            run: test_shell_integration_vscode_lifecycle_and_multiplexer_override,
         },
     ]
 }
@@ -1524,6 +1545,423 @@ fn test_syntax_highlighting_valid_vs_invalid_command(ctx: &mut TestContext<'_>) 
     if valid_fg == invalid_fg {
         bail!(
             "valid command `echo` and invalid command `__not_a_real_cmd_xyz` rendered with identical fg RGB {valid_fg:?}"
+        );
+    }
+
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// Shell integration (OSC 133 / OSC 633) protocol & coordinate tests
+// ---------------------------------------------------------------------------
+
+fn test_shell_integration_multiline_no_duplicate_prompt_marks(
+    ctx: &mut TestContext<'_>,
+) -> Result<()> {
+    // Uses default send_shell_integration_codes (must default to Full).
+    let session = ctx.run(
+        SessionBuilder::new("osc133_multiline_dedup")
+            .size(80, 16)
+            .with_default_flyline_rc(ctx.cfg)
+            .rc_line("PS1='PROMPT> '")
+            .tape(r#"Wait+Screen@5s /PROMPT>/"#)
+            .tape("Sleep 200ms")
+            .tape(r#"Type "echo \\""#)
+            .tape("Enter")
+            .tape("Sleep 120ms")
+            .tape(r#"Type "line2 \\""#)
+            .tape("Enter")
+            .tape("Sleep 120ms")
+            .tape(r#"Type "line3""#)
+            .tape("Sleep 120ms")
+            // Move vertically across lines: must NOT re-emit 133;A or 133;B.
+            .tape("Up")
+            .tape("Sleep 120ms")
+            .tape("Up")
+            .tape("Sleep 120ms")
+            .tape("Down")
+            .tape("Sleep 120ms")
+            .tape("Down")
+            .tape("Sleep 120ms")
+            .tape("Enter")
+            .tape(r#"Wait+Screen@5s /line2 line3/"#)
+            .tape("Sleep 200ms")
+            .tape(r#"Type "exit 0""#)
+            .tape("Enter")
+            .tape("Sleep 200ms"),
+    )?;
+    session.assert_clean_exit()?;
+
+    let trace = OscTrace::parse(&session.raw_bytes, 80, 16);
+
+    // Default ShellIntegrationLevel::Full must emit full D -> A -> B -> C -> D lifecycle
+    // for the two prompts (echo command + exit 0).
+    let marks_a = trace.marks_of(133, 'A');
+    let marks_b = trace.marks_of(133, 'B');
+    let marks_c = trace.marks_of(133, 'C');
+    let marks_d = trace.marks_of(133, 'D');
+
+    if marks_a.len() != 2 || marks_b.len() != 2 || marks_c.len() != 2 || marks_d.len() != 2 {
+        bail!(
+            "expected exactly 2 each of 133 A/B/C/D for 2 prompts (no duplicates on multiline Up/Down or submit), got A={} B={} C={} D={}\n{}",
+            marks_a.len(),
+            marks_b.len(),
+            marks_c.len(),
+            marks_d.len(),
+            trace.dump(),
+        );
+    }
+
+    // Prompt 1: A at col 0 on `PROMPT>`, B at col 8 right after `PROMPT> `,
+    // C on the row immediately below the 3-line command (`abs_row == A.abs_row + 3`).
+    let a1 = marks_a[0];
+    let b1 = marks_b[0];
+    let c1 = marks_c[0];
+    if a1.col != 0 || !a1.row_text.starts_with("PROMPT>") {
+        bail!(
+            "prompt 1 133;A landed at wrong position: {a1:?}\n{}",
+            trace.dump()
+        );
+    }
+    if b1.abs_row != a1.abs_row || b1.col != 8 {
+        bail!(
+            "prompt 1 133;B expected at ({}, 8), got ({}, {})\n{}",
+            a1.abs_row,
+            b1.abs_row,
+            b1.col,
+            trace.dump()
+        );
+    }
+    if c1.abs_row != a1.abs_row + 3 || c1.col != 0 {
+        bail!(
+            "prompt 1 133;C expected at ({}, 0) below 3-line command, got ({}, {})\n{}",
+            a1.abs_row + 3,
+            c1.abs_row,
+            c1.col,
+            trace.dump()
+        );
+    }
+
+    // Ordering for prompt 1: D0 < A1 < B1 < C1 < D1 < A2 < B2 < C2.
+    let seq: Vec<char> = trace
+        .marks
+        .iter()
+        .filter(|m| m.protocol == 133)
+        .map(|m| m.kind)
+        .collect();
+    if seq != ['D', 'A', 'B', 'C', 'D', 'A', 'B', 'C'] {
+        bail!(
+            "unexpected OSC 133 lifecycle sequence: {seq:?}\n{}",
+            trace.dump()
+        );
+    }
+
+    Ok(())
+}
+
+fn test_shell_integration_tall_command_does_not_clamp_prompt_marks(
+    ctx: &mut TestContext<'_>,
+) -> Result<()> {
+    // 8-row terminal with a 10-line command exercises both editing-time scrolling
+    // and publish_submitted_prefix on submit. Prompt marks must NEVER clamp onto
+    // viewport row 0 (e.g. `L3 \`) when row 0 of Contents has scrolled off-screen.
+    let mut builder = SessionBuilder::new("osc133_tall_command")
+        .size(60, 8)
+        .with_default_flyline_rc(ctx.cfg)
+        .rc_line("PS1='PROMPT> '")
+        .tape(r#"Wait+Screen@5s /PROMPT>/"#)
+        .tape("Sleep 200ms")
+        .tape(r#"Type "echo \\""#)
+        .tape("Enter")
+        .tape("Sleep 80ms");
+
+    for n in 1..=8 {
+        builder = builder
+            .tape(format!(r#"Type "L{n} \\""#))
+            .tape("Enter")
+            .tape("Sleep 80ms");
+    }
+
+    let session = ctx.run(
+        builder
+            .tape(r#"Type "L9""#)
+            .tape("Sleep 120ms")
+            .tape("Enter")
+            .tape(r#"Wait+Screen@5s /L1 L2 L3 L4 L5 L6 L7 L8 L9/"#)
+            .tape("Sleep 200ms")
+            .tape(r#"Type "exit 0""#)
+            .tape("Enter")
+            .tape("Sleep 200ms"),
+    )?;
+    session.assert_clean_exit()?;
+
+    let trace = OscTrace::parse(&session.raw_bytes, 60, 8);
+    let marks_a = trace.marks_of(133, 'A');
+    let marks_b = trace.marks_of(133, 'B');
+    let marks_c = trace.marks_of(133, 'C');
+
+    // Prompt 1 emits A/B once on initial draw, then publish_submitted_prefix
+    // clears the viewport with ED(0) and restores A/B on `PROMPT> echo \` before
+    // scrolling it into scrollback; prompt 2 (`exit 0`) emits A/B once.
+    if marks_a.len() != 3 || marks_b.len() != 3 || marks_c.len() != 2 {
+        bail!(
+            "expected 3 A, 3 B (initial + prefix restore + prompt 2) and 2 C marks, got A={} B={} C={}\n{}",
+            marks_a.len(),
+            marks_b.len(),
+            marks_c.len(),
+            trace.dump(),
+        );
+    }
+
+    for a in &marks_a {
+        if a.col != 0 || !a.row_text.starts_with("PROMPT>") {
+            bail!(
+                "133;A landed off the prompt line (clamped onto scrolled body?): {a:?}\n{}",
+                trace.dump()
+            );
+        }
+    }
+    for (a, b) in marks_a.iter().zip(marks_b.iter()) {
+        if b.abs_row != a.abs_row || b.col != 8 || !b.row_text.starts_with("PROMPT>") {
+            bail!(
+                "133;B did not match prompt row/col 8 (a={a:?}, b={b:?})\n{}",
+                trace.dump()
+            );
+        }
+    }
+
+    // Verify the prefix-restored mark landed specifically on `PROMPT> echo \` (not `L3 \`).
+    if !marks_a[1].row_text.contains("PROMPT> echo") {
+        bail!(
+            "expected publish_submitted_prefix to restore 133;A on `PROMPT> echo \\`, got {:?}\n{}",
+            marks_a[1],
+            trace.dump()
+        );
+    }
+
+    Ok(())
+}
+
+fn test_shell_integration_prompt_ruler_and_d_ordering(ctx: &mut TestContext<'_>) -> Result<()> {
+    // Configure a visible ASCII prompt ruler (applies from prompt 2 onward) and
+    // run a command with no trailing newline so prompt 2 triggers both the
+    // missing-newline marker and the prompt ruler.
+    let session = ctx.run(
+        SessionBuilder::new("osc133_ruler_and_d_order")
+            .size(60, 14)
+            .with_default_flyline_rc(ctx.cfg)
+            .rc_line("PS1='PROMPT> '")
+            .rc_line("PROMPT_RULER='-'")
+            .tape(r#"Wait+Screen@5s /PROMPT>/"#)
+            .tape("Sleep 200ms")
+            .tape(r#"Type "printf 'NO_NL'""#)
+            .tape("Enter")
+            .tape(r#"Wait+Screen@5s /NO_NL/"#)
+            .tape(r#"Wait+Screen@5s /----/"#)
+            .tape("Sleep 200ms")
+            .tape(r#"Type "exit 0""#)
+            .tape("Enter")
+            .tape("Sleep 200ms"),
+    )?;
+    session.assert_clean_exit()?;
+
+    let trace = OscTrace::parse(&session.raw_bytes, 60, 14);
+    let marks_d = trace.marks_of(133, 'D');
+    let marks_a = trace.marks_of(133, 'A');
+    let marks_b = trace.marks_of(133, 'B');
+
+    if marks_d.len() != 2 || marks_a.len() != 2 || marks_b.len() != 2 {
+        bail!(
+            "expected 2 D/A/B marks, got D={} A={} B={}\n{}",
+            marks_d.len(),
+            marks_a.len(),
+            marks_b.len(),
+            trace.dump(),
+        );
+    }
+
+    // 1) Prompt 2's 133;D must appear BEFORE `[flyline inserted newline]` in pty.raw,
+    //    and right at the end of `NO_NL` (col 5).
+    let d2 = marks_d[1];
+    let Some(no_nl_pos) = find_subslice(&session.raw_bytes, b"NO_NL") else {
+        bail!("NO_NL missing from raw PTY output");
+    };
+    let after_no_nl = &session.raw_bytes[no_nl_pos..];
+    let Some(marker_rel) = find_subslice(after_no_nl, b"[flyline inserted newline]") else {
+        bail!(
+            "[flyline inserted newline] missing after NO_NL in raw PTY output\n{}",
+            trace.dump()
+        );
+    };
+    let marker_abs = no_nl_pos + marker_rel;
+    if !(d2.byte_offset > no_nl_pos && d2.byte_offset < marker_abs) {
+        bail!(
+            "133;D (offset {}) must be emitted after NO_NL ({}) and before [flyline inserted newline] ({})\n{}",
+            d2.byte_offset,
+            no_nl_pos,
+            marker_abs,
+            trace.dump()
+        );
+    }
+    if d2.col != 5 || d2.row_text != "NO_NL" {
+        bail!(
+            "133;D should close command output right after `NO_NL` at col 5, got col={} row_text={:?}\n{}",
+            d2.col,
+            d2.row_text,
+            trace.dump()
+        );
+    }
+
+    // 2) Prompt 2's 133;A must sit on the `PROMPT>` row, NOT on the `----` ruler row above it.
+    let a2 = marks_a[1];
+    let b2 = marks_b[1];
+    if a2.col != 0 || !a2.row_text.starts_with("PROMPT>") {
+        bail!(
+            "prompt 2 133;A landed on ruler or wrong row instead of PROMPT>: {a2:?}\n{}",
+            trace.dump()
+        );
+    }
+    if a2.abs_row == 0 || !trace.final_line(a2.abs_row - 1).starts_with("----") {
+        bail!(
+            "expected prompt ruler line immediately above prompt 2 133;A row {}, got {:?}\n{}",
+            a2.abs_row,
+            a2.abs_row.checked_sub(1).map(|r| trace.final_line(r)),
+            trace.dump()
+        );
+    }
+    if b2.abs_row != a2.abs_row || b2.col != 8 {
+        bail!(
+            "prompt 2 133;B expected at ({}, 8), got ({}, {})\n{}",
+            a2.abs_row,
+            b2.abs_row,
+            b2.col,
+            trace.dump()
+        );
+    }
+
+    Ok(())
+}
+
+fn test_shell_integration_vscode_lifecycle_and_multiplexer_override(
+    ctx: &mut TestContext<'_>,
+) -> Result<()> {
+    // Sub-case 1: Direct VS Code integrated terminal emits OSC 633 cleanly without
+    // duplicate 633;A/B on vertical cursor moves or submit.
+    let vsc_session = ctx.run(
+        SessionBuilder::new("osc633_vscode_direct")
+            .size(80, 14)
+            .env("TERM_PROGRAM", "vscode")
+            .env("VSCODE_NONCE", "testnonce")
+            .with_default_flyline_rc(ctx.cfg)
+            .rc_line("PS1='VSC> '")
+            .tape(r#"Wait+Screen@5s /VSC>/"#)
+            .tape("Sleep 200ms")
+            .tape(r#"Type "echo \\""#)
+            .tape("Enter")
+            .tape("Sleep 120ms")
+            .tape(r#"Type "VSC_OK""#)
+            .tape("Sleep 120ms")
+            .tape("Up")
+            .tape("Sleep 120ms")
+            .tape("Down")
+            .tape("Sleep 120ms")
+            .tape("Enter")
+            .tape(r#"Wait+Screen@5s /VSC_OK/"#)
+            .tape("Sleep 200ms")
+            .tape(r#"Type "exit 0""#)
+            .tape("Enter")
+            .tape("Sleep 200ms"),
+    )?;
+    vsc_session.assert_clean_exit()?;
+
+    let vsc_trace = OscTrace::parse(&vsc_session.raw_bytes, 80, 14);
+    let osc133_in_vsc: Vec<_> = vsc_trace
+        .marks
+        .iter()
+        .filter(|m| m.protocol == 133)
+        .collect();
+    if !osc133_in_vsc.is_empty() {
+        bail!(
+            "direct VS Code session unexpectedly emitted OSC 133 marks:\n{}",
+            vsc_trace.dump()
+        );
+    }
+
+    let vsc_seq: Vec<char> = vsc_trace
+        .marks
+        .iter()
+        .filter(|m| m.protocol == 633)
+        .map(|m| m.kind)
+        .collect();
+    // Prompt 1: D, P, A, B, E, C; Prompt 2: D, P, A, B, E, C.
+    if vsc_seq != ['D', 'P', 'A', 'B', 'E', 'C', 'D', 'P', 'A', 'B', 'E', 'C'] {
+        bail!(
+            "unexpected OSC 633 lifecycle sequence: {vsc_seq:?}\n{}",
+            vsc_trace.dump()
+        );
+    }
+    let e_marks = vsc_trace.marks_of(633, 'E');
+    if !e_marks[0].payload.ends_with(";testnonce") {
+        bail!(
+            "expected 633;E to include VSCODE_NONCE, got {:?}\n{}",
+            e_marks[0].payload,
+            vsc_trace.dump()
+        );
+    }
+    let a_marks = vsc_trace.marks_of(633, 'A');
+    let b_marks = vsc_trace.marks_of(633, 'B');
+    if a_marks[0].col != 0 || !a_marks[0].row_text.starts_with("VSC>") || b_marks[0].col != 5 {
+        bail!(
+            "unexpected 633;A/B coordinates (a={:?}, b={:?})\n{}",
+            a_marks[0],
+            b_marks[0],
+            vsc_trace.dump()
+        );
+    }
+
+    // Sub-case 2: Multiplexer (Zellij) inside VS Code must emit standard OSC 133,
+    // NOT VS Code's OSC 633.
+    let mux_session = ctx.run(
+        SessionBuilder::new("osc133_vscode_inside_zellij")
+            .size(80, 14)
+            .env("TERM_PROGRAM", "vscode")
+            .env("ZELLIJ", "0")
+            .with_default_flyline_rc(ctx.cfg)
+            .rc_line("PS1='MUX> '")
+            .tape(r#"Wait+Screen@5s /MUX>/"#)
+            .tape("Sleep 200ms")
+            .tape(r#"Type "echo MUX_OK""#)
+            .tape("Enter")
+            .tape(r#"Wait+Screen@5s /MUX_OK/"#)
+            .tape("Sleep 200ms")
+            .tape(r#"Type "exit 0""#)
+            .tape("Enter")
+            .tape("Sleep 200ms"),
+    )?;
+    mux_session.assert_clean_exit()?;
+
+    let mux_trace = OscTrace::parse(&mux_session.raw_bytes, 80, 14);
+    let osc633_in_mux: Vec<_> = mux_trace
+        .marks
+        .iter()
+        .filter(|m| m.protocol == 633)
+        .collect();
+    if !osc633_in_mux.is_empty() {
+        bail!(
+            "Zellij inside VS Code unexpectedly emitted OSC 633 instead of OSC 133:\n{}",
+            mux_trace.dump()
+        );
+    }
+    let mux_seq: Vec<char> = mux_trace
+        .marks
+        .iter()
+        .filter(|m| m.protocol == 133)
+        .map(|m| m.kind)
+        .collect();
+    if mux_seq != ['D', 'A', 'B', 'C', 'D', 'A', 'B', 'C'] {
+        bail!(
+            "expected full OSC 133 lifecycle when Zellij runs inside VS Code, got {mux_seq:?}\n{}",
+            mux_trace.dump()
         );
     }
 

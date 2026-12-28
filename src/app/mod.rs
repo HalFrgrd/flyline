@@ -382,6 +382,7 @@ pub(crate) struct App<'a> {
     pub(super) last_draw_time: std::time::Instant,
     pub(super) needs_screen_cleared: bool,
     pub(super) needs_full_redraw: bool,
+    pub(super) emitted_prompt_marks: shell_integration::EmittedPromptMarks,
     /// Last key event, context expression, and action dispatched.
     pub(super) last_key: Option<LastKeyPress>,
     /// Last mouse event received.
@@ -467,6 +468,26 @@ impl<'a> App<'a> {
             platform_terminal.set_panic_hook(restore_terminal);
             configure_terminal(settings.enable_extended_key_codes, &settings.mouse_mode);
 
+            // Emit ExecutionFinished (133;D / 633;D) and directory updates before
+            // writing the missing-newline marker or clearing the viewport so the
+            // previous command's output ends cleanly prior to flyline's own setup.
+            time_it!("startup: escape codes", {
+                if settings.send_shell_integration_codes == settings::ShellIntegrationLevel::Full {
+                    let last_command_exit_value = shell::backend().last_command_exit_status();
+                    let hostname = shell::backend().hostname();
+                    let cwd = shell::backend().cwd();
+
+                    shell_integration::write_startup_codes(
+                        last_command_exit_value,
+                        &hostname,
+                        &cwd,
+                    )
+                    .unwrap_or_else(|e| {
+                        log::error!("Failed to write execution finished escape codes: {}", e);
+                    });
+                }
+            });
+
             let backend = ratatui::backend::TerminaBackend::new(platform_terminal);
             use ratatui::backend::Backend;
             if let Some(width) = backend.size().ok().map(|s| s.width as usize) {
@@ -538,6 +559,7 @@ impl<'a> App<'a> {
             last_draw_time: std::time::Instant::now(),
             needs_screen_cleared: false,
             needs_full_redraw: false,
+            emitted_prompt_marks: shell_integration::EmittedPromptMarks::default(),
             last_key: None,
             last_mouse: None,
             last_processed_key_sequence: 0,
@@ -775,22 +797,6 @@ impl<'a> App<'a> {
     }
 
     pub fn run(mut self) -> ExitState {
-        // Send execution finished escape codes (previous command has completed).
-        time_it!("startup: escape codes", {
-            if crate::settings().send_shell_integration_codes
-                == settings::ShellIntegrationLevel::Full
-            {
-                let last_command_exit_value = shell::backend().last_command_exit_status();
-                let hostname = shell::backend().hostname();
-                let cwd = shell::backend().cwd();
-
-                shell_integration::write_startup_codes(last_command_exit_value, &hostname, &cwd)
-                    .unwrap_or_else(|e| {
-                        log::error!("Failed to write execution finished escape codes: {}", e);
-                    });
-            }
-        });
-
         shell::backend().prep_terminal();
 
         let event_reader = self.terminal.backend_mut().terminal_mut().event_reader();
@@ -886,7 +892,6 @@ impl<'a> App<'a> {
                         });
                 }
 
-                let prev_contents = std::mem::take(&mut self.last_contents);
                 let show_terminal_cursor = (crate::settings().cursor_config.backend()
                     == crate::cursor::CursorBackend::Terminal
                     || !self.mode.is_running())
@@ -903,17 +908,64 @@ impl<'a> App<'a> {
 
                 let mut drawn_content: Option<DrawnContent> = None;
 
+                let emit_prompt_marks = matches!(
+                    crate::settings().send_shell_integration_codes,
+                    settings::ShellIntegrationLevel::OnlyPromptPos
+                        | settings::ShellIntegrationLevel::Full
+                );
+
                 let draw_result = {
                     let _timer = crate::perf::PerfTimer::start("draw");
                     let prefix_result = if matches!(
                         self.mode,
                         AppRunningState::Exiting(ExitState::WithCommand(_))
                     ) {
-                        Self::publish_submitted_prefix(&mut self.terminal, &content)
+                        let prompt_start = content.prompt_start;
+                        let prompt_end = content.prompt_end;
+                        let emitted = &mut self.emitted_prompt_marks;
+                        Self::publish_submitted_prefix_with_row_hook(
+                            &mut self.terminal,
+                            &content,
+                            |backend, row_index| {
+                                if emit_prompt_marks {
+                                    shell_integration::write_submitted_prefix_row_marks(
+                                        backend,
+                                        emitted,
+                                        row_index,
+                                        prompt_start,
+                                        prompt_end,
+                                    )?;
+                                }
+                                Ok(())
+                            },
+                        )
                     } else {
-                        Ok(())
+                        Ok(false)
                     };
-                    prefix_result.and_then(|()| {
+                    prefix_result.and_then(|published_prefix| {
+                        if published_prefix {
+                            // Viewport was cleared by publish_submitted_prefix; any prompt
+                            // mark not already restored on a published prefix row (e.g. a
+                            // tall prompt whose end sits in the visible tail) should be
+                            // re-emitted after the tail draw.
+                            let visible_start = content
+                                .get_row_range_to_show(self.terminal.get_frame().area().height)
+                                .start;
+                            if self
+                                .emitted_prompt_marks
+                                .prompt_start
+                                .is_some_and(|c| c.row >= visible_start)
+                            {
+                                self.emitted_prompt_marks.prompt_start = None;
+                            }
+                            if self
+                                .emitted_prompt_marks
+                                .prompt_end
+                                .is_some_and(|c| c.row >= visible_start)
+                            {
+                                self.emitted_prompt_marks.prompt_end = None;
+                            }
+                        }
                         let current_viewport_top = self.terminal.viewport_top();
                         self.terminal.draw(|f| {
                             drawn_content = Some(Self::ui(
@@ -944,31 +996,22 @@ impl<'a> App<'a> {
                             settings::ShellIntegrationLevel::OnlyPromptPos
                                 | settings::ShellIntegrationLevel::Full
                         ) {
-                            let force_resend_prompt_codes = was_screen_cleared || needs_full_redraw;
-                            let prev_start = if force_resend_prompt_codes {
-                                None
-                            } else {
-                                prev_contents
-                                    .as_ref()
-                                    .and_then(|c| c.prompt_start_relative())
-                            };
-                            let prev_end = if force_resend_prompt_codes {
-                                None
-                            } else {
-                                prev_contents.as_ref().and_then(|c| c.prompt_end_relative())
-                            };
+                            if was_screen_cleared || needs_full_redraw {
+                                self.emitted_prompt_marks.reset();
+                            }
+
+                            let new_start = self.last_contents.as_ref().and_then(|c| {
+                                Some((c.prompt_start_coord()?, c.prompt_start_relative()?))
+                            });
+                            let new_end = self.last_contents.as_ref().and_then(|c| {
+                                Some((c.prompt_end_coord()?, c.prompt_end_relative()?))
+                            });
 
                             shell_integration::write_after_rendering_codes(
                                 self.terminal.backend_mut(),
-                                prev_start,
-                                prev_end,
-                                self.last_contents
-                                    .as_ref()
-                                    .and_then(|c| c.prompt_start_relative()),
-                                self.last_contents
-                                    .as_ref()
-                                    .and_then(|c| c.prompt_end_relative()),
-                                self.mode.is_running(),
+                                &mut self.emitted_prompt_marks,
+                                new_start,
+                                new_end,
                             )
                             .unwrap_or_else(|e| {
                                 log::error!("Failed to write prompt position escape codes: {}", e);

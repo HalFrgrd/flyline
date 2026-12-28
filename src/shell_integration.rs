@@ -1,4 +1,4 @@
-use crate::content::RelativePosition;
+use crate::content::{Coord, RelativePosition};
 use crate::shell;
 use crate::term_info;
 
@@ -185,8 +185,47 @@ impl std::fmt::Display for EscapeCodes {
     }
 }
 
+/// Tracks which buffer-local prompt mark coordinates have already been emitted
+/// for the current viewport draw so we avoid re-emitting duplicate OSC 133/633
+/// `A`/`B` marks on vertical cursor moves or command submission.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct EmittedPromptMarks {
+    pub prompt_start: Option<Coord>,
+    pub prompt_end: Option<Coord>,
+}
+
+impl EmittedPromptMarks {
+    pub fn reset(&mut self) {
+        self.prompt_start = None;
+        self.prompt_end = None;
+    }
+}
+
+fn use_vscode_codes_for(
+    emulator: &term_info::TerminalEmulator,
+    multiplexer: Option<&term_info::Multiplexer>,
+) -> bool {
+    matches!(emulator, term_info::TerminalEmulator::VSCode) && multiplexer.is_none()
+}
+
+/// Returns `true` when flyline should emit VS Code's OSC 633 protocol instead
+/// of standard OSC 133.
+///
+/// Uses non-blocking environment detection (plus any already-cached DA2
+/// multiplexer result) so emitting startup or prompt marks never stalls on a
+/// synchronous DA2 round-trip. When running inside a terminal multiplexer
+/// (such as Zellij or tmux inside VS Code), falls back to standard OSC 133
+/// because the multiplexer is the direct consumer of shell integration codes.
+fn should_use_vscode_codes() -> bool {
+    let env_info = term_info::TermInfo::from_env();
+    let multiplexer = env_info
+        .multiplexer
+        .or_else(|| term_info::cached().and_then(|cached| cached.multiplexer));
+    use_vscode_codes_for(&env_info.emulator, multiplexer.as_ref())
+}
+
 pub fn write_startup_codes(exit_code: i32, hostname: &str, cwd: &str) -> std::io::Result<()> {
-    let codes: Vec<EscapeCodes> = if term_info::is_vscode() {
+    let codes: Vec<EscapeCodes> = if should_use_vscode_codes() {
         vec![
             EscapeCodes::VscExecutionFinished {
                 exit_code: Some(exit_code),
@@ -216,40 +255,132 @@ pub fn write_startup_codes(exit_code: i32, hostname: &str, cwd: &str) -> std::io
 
 pub fn write_after_rendering_codes(
     writer: &mut impl std::io::Write,
-    prev_prompt_start: Option<RelativePosition>,
-    prev_prompt_end: Option<RelativePosition>,
-    new_prompt_start: Option<RelativePosition>,
-    new_prompt_end: Option<RelativePosition>,
-    is_running: bool,
+    emitted: &mut EmittedPromptMarks,
+    new_prompt_start: Option<(Coord, RelativePosition)>,
+    new_prompt_end: Option<(Coord, RelativePosition)>,
+) -> std::io::Result<()> {
+    write_after_rendering_codes_with_protocol(
+        writer,
+        emitted,
+        new_prompt_start,
+        new_prompt_end,
+        should_use_vscode_codes(),
+    )
+}
+
+fn write_after_rendering_codes_with_protocol(
+    writer: &mut impl std::io::Write,
+    emitted: &mut EmittedPromptMarks,
+    new_prompt_start: Option<(Coord, RelativePosition)>,
+    new_prompt_end: Option<(Coord, RelativePosition)>,
+    use_vscode: bool,
 ) -> std::io::Result<()> {
     let mut codes: Vec<EscapeCodes> = vec![];
 
-    let effective_start = new_prompt_start
-        .filter(|&ps| !is_running || prev_prompt_start.is_none_or(|prev| prev != ps));
-    let effective_end =
-        new_prompt_end.filter(|&pe| !is_running || prev_prompt_end.is_none_or(|prev| prev != pe));
+    let effective_start =
+        new_prompt_start.filter(|(coord, _)| emitted.prompt_start != Some(*coord));
+    let effective_end = new_prompt_end.filter(|(coord, _)| emitted.prompt_end != Some(*coord));
 
-    if term_info::is_vscode() {
-        if let Some(rel_pos) = effective_start {
+    if use_vscode {
+        if let Some((_, rel_pos)) = effective_start {
             codes.push(EscapeCodes::VscPromptStart { rel_pos });
         }
-        if let Some(rel_pos) = effective_end {
+        if let Some((_, rel_pos)) = effective_end {
             codes.push(EscapeCodes::VscPromptEnd { rel_pos });
         }
     } else {
-        if let Some(rel_pos) = effective_start {
+        if let Some((_, rel_pos)) = effective_start {
             codes.push(EscapeCodes::PromptStart { rel_pos });
         }
-        if let Some(rel_pos) = effective_end {
+        if let Some((_, rel_pos)) = effective_end {
             codes.push(EscapeCodes::PromptEnd { rel_pos });
         }
     }
 
-    write_escape_codes_to(writer, &codes)
+    write_escape_codes_to(writer, &codes)?;
+
+    if let Some((coord, _)) = effective_start {
+        emitted.prompt_start = Some(coord);
+    }
+    if let Some((coord, _)) = effective_end {
+        emitted.prompt_end = Some(coord);
+    }
+
+    Ok(())
+}
+
+/// Re-emit OSC 133 `A`/`B` marks for a prefix row being published into native
+/// terminal scrollback by `publish_submitted_prefix` after `terminal.clear()`.
+///
+/// Terminals such as Zellij and Ghostty clear per-row semantic prompt state on
+/// `ED(0)`, so re-stamping `133;A`/`133;B` on the redrawn prefix row before it
+/// scrolls off-screen preserves prompt navigation and command selection.
+/// Skipped for VS Code (`OSC 633`), whose xterm.js `IMarker`s survive `ED(0)`
+/// and where a duplicate `633;A` would split command detection.
+pub fn write_submitted_prefix_row_marks(
+    writer: &mut impl std::io::Write,
+    emitted: &mut EmittedPromptMarks,
+    row_index: u16,
+    prompt_start: Option<Coord>,
+    prompt_end: Option<Coord>,
+) -> std::io::Result<()> {
+    write_submitted_prefix_row_marks_with_protocol(
+        writer,
+        emitted,
+        row_index,
+        prompt_start,
+        prompt_end,
+        should_use_vscode_codes(),
+    )
+}
+
+fn write_submitted_prefix_row_marks_with_protocol(
+    writer: &mut impl std::io::Write,
+    emitted: &mut EmittedPromptMarks,
+    row_index: u16,
+    prompt_start: Option<Coord>,
+    prompt_end: Option<Coord>,
+    use_vscode: bool,
+) -> std::io::Result<()> {
+    if use_vscode {
+        return Ok(());
+    }
+
+    let mut codes: Vec<EscapeCodes> = Vec::new();
+    let start_on_row = prompt_start.filter(|coord| coord.row == row_index);
+    let end_on_row = prompt_end.filter(|coord| coord.row == row_index);
+
+    if let Some(coord) = start_on_row {
+        codes.push(EscapeCodes::PromptStart {
+            rel_pos: RelativePosition {
+                col: coord.col,
+                dy: 0,
+            },
+        });
+    }
+    if let Some(coord) = end_on_row {
+        codes.push(EscapeCodes::PromptEnd {
+            rel_pos: RelativePosition {
+                col: coord.col,
+                dy: 0,
+            },
+        });
+    }
+
+    write_escape_codes_to(writer, &codes)?;
+
+    if let Some(coord) = start_on_row {
+        emitted.prompt_start = Some(coord);
+    }
+    if let Some(coord) = end_on_row {
+        emitted.prompt_end = Some(coord);
+    }
+
+    Ok(())
 }
 
 pub fn write_on_exit_codes(commandline: Option<&str>) -> std::io::Result<()> {
-    let codes: Vec<EscapeCodes> = if term_info::is_vscode() {
+    let codes: Vec<EscapeCodes> = if should_use_vscode_codes() {
         let nonce = shell::backend().env_var("VSCODE_NONCE");
         log::trace!("vscode_nonce: {:?}", nonce);
         match commandline {
@@ -361,5 +492,136 @@ mod tests {
         assert!(out.contains("\x1b[1B"));
         assert!(!out.contains("\x1b[s"));
         assert!(!out.contains("\x1b[u"));
+    }
+
+    #[test]
+    fn after_rendering_deduplicates_by_buffer_coord_across_cursor_moves() {
+        let mut emitted = EmittedPromptMarks::default();
+        let start_coord = Coord::new(0, 0);
+        let end_coord = Coord::new(0, 4);
+
+        // Initial draw emits both A and B.
+        let mut out = Vec::new();
+        write_after_rendering_codes_with_protocol(
+            &mut out,
+            &mut emitted,
+            Some((start_coord, RelativePosition { col: 0, dy: 0 })),
+            Some((end_coord, RelativePosition { col: 4, dy: 0 })),
+            false,
+        )
+        .unwrap();
+        let s = String::from_utf8(out).unwrap();
+        assert!(s.contains("\x1b]133;A;"));
+        assert!(s.contains("\x1b]133;B\x1b\\"));
+
+        // Moving the cursor vertically changes dy, but not the buffer Coord -> no re-emit.
+        let mut out = Vec::new();
+        write_after_rendering_codes_with_protocol(
+            &mut out,
+            &mut emitted,
+            Some((start_coord, RelativePosition { col: 0, dy: -3 })),
+            Some((end_coord, RelativePosition { col: 4, dy: -3 })),
+            false,
+        )
+        .unwrap();
+        assert!(out.is_empty());
+
+        // Scrolling prompt off-screen passes None -> emits nothing and retains emitted state.
+        let mut out = Vec::new();
+        write_after_rendering_codes_with_protocol(&mut out, &mut emitted, None, None, false)
+            .unwrap();
+        assert!(out.is_empty());
+        assert_eq!(emitted.prompt_start, Some(start_coord));
+        assert_eq!(emitted.prompt_end, Some(end_coord));
+
+        // Transient prompt shortening prompt_end updates only B (not A).
+        let shorter_end = Coord::new(0, 2);
+        let mut out = Vec::new();
+        write_after_rendering_codes_with_protocol(
+            &mut out,
+            &mut emitted,
+            Some((start_coord, RelativePosition { col: 0, dy: -1 })),
+            Some((shorter_end, RelativePosition { col: 2, dy: -1 })),
+            true,
+        )
+        .unwrap();
+        let s = String::from_utf8(out).unwrap();
+        assert!(!s.contains("\x1b]633;A"));
+        assert!(s.contains("\x1b]633;B\x1b\\"));
+
+        // Resetting (e.g. Ctrl+L / full redraw) re-emits both once visible again.
+        emitted.reset();
+        let mut out = Vec::new();
+        write_after_rendering_codes_with_protocol(
+            &mut out,
+            &mut emitted,
+            Some((start_coord, RelativePosition { col: 0, dy: 0 })),
+            Some((end_coord, RelativePosition { col: 4, dy: 0 })),
+            true,
+        )
+        .unwrap();
+        let s = String::from_utf8(out).unwrap();
+        assert!(s.contains("\x1b]633;A\x1b\\"));
+        assert!(s.contains("\x1b]633;B\x1b\\"));
+    }
+
+    #[test]
+    fn vscode_protocol_disabled_inside_multiplexer() {
+        use term_info::{Multiplexer, TerminalEmulator};
+
+        assert!(use_vscode_codes_for(&TerminalEmulator::VSCode, None));
+        assert!(!use_vscode_codes_for(
+            &TerminalEmulator::VSCode,
+            Some(&Multiplexer::Zellij)
+        ));
+        assert!(!use_vscode_codes_for(
+            &TerminalEmulator::VSCode,
+            Some(&Multiplexer::Tmux)
+        ));
+        assert!(!use_vscode_codes_for(&TerminalEmulator::Ghostty, None));
+    }
+
+    #[test]
+    fn submitted_prefix_row_marks_restores_osc133_only_on_matching_row() {
+        let mut emitted = EmittedPromptMarks::default();
+        let start = Some(Coord::new(0, 0));
+        let end = Some(Coord::new(0, 8));
+
+        // Row 0 gets both 133;A and 133;B with dy=0.
+        let mut out = Vec::new();
+        write_submitted_prefix_row_marks_with_protocol(
+            &mut out,
+            &mut emitted,
+            0,
+            start,
+            end,
+            false,
+        )
+        .unwrap();
+        let s = String::from_utf8(out).unwrap();
+        assert!(s.contains("\x1b]133;A;"));
+        assert!(s.contains("\x1b]133;B\x1b\\"));
+        assert!(!s.contains("A\x1b")); // no CUU/CUD since dy == 0
+        assert_eq!(emitted.prompt_start, start);
+        assert_eq!(emitted.prompt_end, end);
+
+        // Body row 1 emits nothing.
+        let mut out = Vec::new();
+        write_submitted_prefix_row_marks_with_protocol(
+            &mut out,
+            &mut emitted,
+            1,
+            start,
+            end,
+            false,
+        )
+        .unwrap();
+        assert!(out.is_empty());
+
+        // VS Code (OSC 633) skips prefix re-emission.
+        let mut out = Vec::new();
+        write_submitted_prefix_row_marks_with_protocol(&mut out, &mut emitted, 0, start, end, true)
+            .unwrap();
+        assert!(out.is_empty());
     }
 }

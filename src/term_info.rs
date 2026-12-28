@@ -434,18 +434,7 @@ impl TermInfo {
             term().as_deref(),
         );
 
-        let (emulator, multiplexer) = if let Some(ref da_res) = da {
-            let em = match &da_res.emulator {
-                Some(e) if !matches!(e, TerminalEmulator::Unknown(_)) => e.clone(),
-                _ if !matches!(env_emulator, TerminalEmulator::Unknown(_)) => env_emulator,
-                Some(e) => e.clone(),
-                None => env_emulator,
-            };
-            let mult = da_res.multiplexer.clone().or(env_multiplexer);
-            (em, mult)
-        } else {
-            (env_emulator, env_multiplexer)
-        };
+        let (emulator, multiplexer) = resolve_term_info(env_emulator, env_multiplexer, da.as_ref());
 
         Self {
             emulator,
@@ -481,6 +470,45 @@ impl TermInfo {
 }
 
 static STATIC_TERM_INFO: Mutex<Option<TermInfo>> = Mutex::new(None);
+
+/// Combine environment-based detection with an optional DA2 response.
+///
+/// Specific DA2 detections take precedence over environment variables, except
+/// generic `Xterm` DA2 responses (such as xterm.js's `>0;276;0`) which must not
+/// overwrite more specific xterm.js-based emulators (`VSCode`, `Hyper`, `Tabby`)
+/// identified from `$TERM_PROGRAM`.
+fn resolve_term_info(
+    env_emulator: TerminalEmulator,
+    env_multiplexer: Option<Multiplexer>,
+    da: Option<&DeviceAttributes>,
+) -> (TerminalEmulator, Option<Multiplexer>) {
+    if let Some(da_res) = da {
+        let em = match &da_res.emulator {
+            Some(TerminalEmulator::Xterm)
+                if matches!(
+                    env_emulator,
+                    TerminalEmulator::VSCode | TerminalEmulator::Hyper | TerminalEmulator::Tabby
+                ) =>
+            {
+                env_emulator
+            }
+            Some(e) if !matches!(e, TerminalEmulator::Unknown(_)) => e.clone(),
+            _ if !matches!(env_emulator, TerminalEmulator::Unknown(_)) => env_emulator,
+            Some(e) => e.clone(),
+            None => env_emulator,
+        };
+        let mult = da_res.multiplexer.clone().or(env_multiplexer);
+        (em, mult)
+    } else {
+        (env_emulator, env_multiplexer)
+    }
+}
+
+/// Returns the cached [`TermInfo`] if it has already been initialized, without
+/// issuing a blocking DA2 query.
+pub fn cached() -> Option<TermInfo> {
+    STATIC_TERM_INFO.lock().ok().and_then(|guard| guard.clone())
+}
 
 /// Access the static [`TermInfo`].
 ///
@@ -779,5 +807,24 @@ mod tests {
             },
             ResizeLogic::AutoCleared
         );
+    }
+
+    #[test]
+    fn test_resolve_term_info_preserves_vscode_over_generic_xterm_da() {
+        let xterm_da = DeviceAttributes {
+            raw: ">0;276;0".to_string(),
+            emulator: Some(TerminalEmulator::Xterm),
+            multiplexer: None,
+            version: Some("276".to_string()),
+        };
+        let (em, mult) = resolve_term_info(TerminalEmulator::VSCode, None, Some(&xterm_da));
+        assert_eq!(em, TerminalEmulator::VSCode);
+        assert_eq!(mult, None);
+
+        // A specific multiplexer from DA2 (e.g. Zellij inside VS Code) is preserved.
+        let zellij_da = parse_da_response(">0;3000;1");
+        let (em, mult) = resolve_term_info(TerminalEmulator::VSCode, None, Some(&zellij_da));
+        assert_eq!(em, TerminalEmulator::VSCode);
+        assert_eq!(mult, Some(Multiplexer::Zellij));
     }
 }
