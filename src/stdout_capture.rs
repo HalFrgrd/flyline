@@ -2,8 +2,8 @@ use std::io::Read;
 use std::os::unix::ffi::OsStringExt;
 use std::os::unix::io::FromRawFd;
 
-/// Runs `func` with stdout redirected into a temporary file and returns its
-/// result together with everything it wrote to stdout.
+/// Runs `func` with stdout redirected into an unlinked temporary file and
+/// returns its result together with everything it wrote to stdout.
 ///
 /// A temporary file is used instead of a pipe: a pipe only buffers a bounded
 /// amount of data, so writing more than that into it while nothing is draining
@@ -23,7 +23,10 @@ where
     if capture_fd < 0 {
         return (func(), String::new());
     }
-    unsafe { libc::unlink(template.as_ptr() as *const libc::c_char) };
+    unsafe {
+        libc::unlink(template.as_ptr() as *const libc::c_char);
+        libc::fcntl(capture_fd, libc::F_SETFD, libc::FD_CLOEXEC);
+    }
 
     // Save original stdout
     let original_stdout = unsafe { libc::dup(libc::STDOUT_FILENO) };
@@ -32,8 +35,10 @@ where
         return (func(), String::new());
     }
 
-    // Redirect stdout to the temporary file
+    // Flush any previously buffered stdio output before redirecting, then
+    // redirect stdout to the temporary file
     unsafe {
+        libc::fflush(std::ptr::null_mut());
         libc::dup2(capture_fd, libc::STDOUT_FILENO);
     };
 
@@ -50,12 +55,13 @@ where
     };
 
     // Read what was written, from the start of the file
-    let mut output = String::new();
+    let mut bytes = Vec::new();
     unsafe {
         libc::lseek(capture_fd, 0, libc::SEEK_SET);
         let mut capture_file = std::fs::File::from_raw_fd(capture_fd);
-        capture_file.read_to_string(&mut output).unwrap();
+        let _ = capture_file.read_to_end(&mut bytes);
     };
+    let output = String::from_utf8_lossy(&bytes).into_owned();
 
     (result, output)
 }
