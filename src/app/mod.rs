@@ -991,11 +991,7 @@ impl<'a> App<'a> {
                             drawn.viewport_start = Some(top);
                         }
 
-                        if matches!(
-                            crate::settings().send_shell_integration_codes,
-                            settings::ShellIntegrationLevel::OnlyPromptPos
-                                | settings::ShellIntegrationLevel::Full
-                        ) {
+                        if emit_prompt_marks {
                             if was_screen_cleared || needs_full_redraw {
                                 self.emitted_prompt_marks.reset();
                             }

@@ -4,7 +4,6 @@
 /// A single OSC 133 or OSC 633 mark observed in a raw PTY stream along with
 /// the cursor position and screen line text at the instant it was emitted.
 #[derive(Debug, Clone, PartialEq, Eq)]
-#[allow(dead_code)]
 pub struct OscMark {
     /// Byte offset in the raw PTY stream where the OSC sequence began.
     pub byte_offset: usize,
@@ -403,27 +402,24 @@ impl VtTracker {
             } else if b < 0x20 || b == 0x7f {
                 i += 1;
             } else {
-                // Decode one UTF-8 scalar value.
-                let tail = &data[i..];
-                match std::str::from_utf8(tail) {
-                    Ok(s) => {
-                        let ch = s.chars().next().unwrap();
-                        self.put_char(ch);
-                        i += ch.len_utf8();
-                    }
-                    Err(err) => {
-                        if err.valid_up_to() > 0 {
-                            let valid = &tail[..err.valid_up_to()];
-                            if let Ok(s) = std::str::from_utf8(valid) {
-                                for ch in s.chars() {
-                                    self.put_char(ch);
-                                }
-                            }
-                            i += err.valid_up_to();
-                        } else {
-                            i += err.error_len().unwrap_or(1);
-                        }
-                    }
+                // Decode a single UTF-8 scalar value from the next 1..=4 bytes so
+                // scanning stays O(N) and an invalid byte later in the stream never
+                // swallows preceding control/ESC sequences.
+                let chunk = &data[i..(i + 4).min(len)];
+                let valid_len = match std::str::from_utf8(chunk) {
+                    Ok(_) => chunk.len(),
+                    Err(err) => err.valid_up_to(),
+                };
+                if valid_len > 0 {
+                    let ch = std::str::from_utf8(&chunk[..valid_len])
+                        .unwrap()
+                        .chars()
+                        .next()
+                        .unwrap();
+                    self.put_char(ch);
+                    i += ch.len_utf8();
+                } else {
+                    i += 1;
                 }
             }
         }
@@ -500,5 +496,31 @@ mod tests {
         );
         assert_eq!(trace.final_line(0), "NO_NL[nl]");
         assert_eq!(trace.final_line(1), "PROMPT>");
+    }
+
+    #[test]
+    fn invalid_utf8_later_in_stream_does_not_swallow_osc_marks() {
+        let mut raw = Vec::new();
+        raw.extend_from_slice(b"PROMPT> \x1b7\x1b[1G\x1b]133;A\x1b\\\x1b8\r\n");
+        raw.extend_from_slice(&[0xff, 0xfe]);
+        raw.extend_from_slice(b"\x1b]133;C\x1b\\");
+        let trace = OscTrace::parse(&raw, 40, 6);
+        assert_eq!(trace.marks.len(), 2);
+        assert_eq!(
+            (
+                trace.marks[0].kind,
+                trace.marks[0].abs_row,
+                trace.marks[0].col
+            ),
+            ('A', 0, 0)
+        );
+        assert_eq!(
+            (
+                trace.marks[1].kind,
+                trace.marks[1].abs_row,
+                trace.marks[1].col
+            ),
+            ('C', 1, 0)
+        );
     }
 }

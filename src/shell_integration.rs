@@ -599,9 +599,8 @@ mod tests {
         )
         .unwrap();
         let s = String::from_utf8(out).unwrap();
-        assert!(s.contains("\x1b]133;A;"));
-        assert!(s.contains("\x1b]133;B\x1b\\"));
-        assert!(!s.contains("A\x1b")); // no CUU/CUD since dy == 0
+        assert!(s.starts_with("\x1b7\x1b[G\x1b]133;A;"));
+        assert!(s.ends_with("\x1b7\x1b[9G\x1b]133;B\x1b\\\x1b8"));
         assert_eq!(emitted.prompt_start, start);
         assert_eq!(emitted.prompt_end, end);
 

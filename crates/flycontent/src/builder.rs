@@ -221,20 +221,6 @@ impl<T: Clone + Copy + PartialEq + Eq + std::hash::Hash + Default> Contents<T> {
         self.cursor_pos
     }
 
-    /// Returns the prompt start position relative to the terminal cursor position.
-    pub fn prompt_start_relative(&self) -> Option<RelativePosition> {
-        let cursor = self.term_cursor_pos?;
-        let start = self.prompt_start?;
-        Some(RelativePosition::relative_to(start, cursor))
-    }
-
-    /// Returns the prompt end position relative to the terminal cursor position.
-    pub fn prompt_end_relative(&self) -> Option<RelativePosition> {
-        let cursor = self.term_cursor_pos?;
-        let end = self.prompt_end?;
-        Some(RelativePosition::relative_to(end, cursor))
-    }
-
     pub fn increase_buf_single_row(&mut self) {
         let blank_row = vec![TaggedCell::default(); self.width as usize];
         self.buf.push(blank_row);

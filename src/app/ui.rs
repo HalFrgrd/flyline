@@ -46,12 +46,7 @@ impl DrawnContent {
         {
             return None;
         }
-        let pos_y = pos.row - self.content_visible_row_range.start;
-        let cursor_y = cursor.row - self.content_visible_row_range.start;
-        Some(RelativePosition {
-            col: pos.col,
-            dy: pos_y as i32 - cursor_y as i32,
-        })
+        Some(RelativePosition::relative_to(pos, cursor))
     }
 
     pub fn prompt_start_coord(&self) -> Option<Coord> {
