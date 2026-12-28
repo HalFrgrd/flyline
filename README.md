@@ -37,18 +37,16 @@ Flyline is similar to [ble.sh](https://github.com/akinomyoga/ble.sh) but is writ
 
 # Installation
 
-> [!IMPORTANT]
-> After installing, run `flyline run-tutorial` and if you don't like the mouse capturing: `flyline mouse --mode disabled`
-
 ### Quick install: `install.sh`
 
 > [!TIP]
-> Run this command in bash to download flyline and update your `.bashrc` to load the latest version. No need for `sudo`!
+> On macOS you must first install a more recent version of Bash: `brew install bash`.
 
 ```bash
 source <(curl -sSfL https://flyline.sh/install)
 ```
-On macOS you must first install a version of Bash that supports custom builtins: `brew install bash`
+> [!IMPORTANT]
+> After installing, run `flyline run-tutorial` and if you don't like the mouse capturing: `flyline mouse --mode disabled`
 
 
 <details>
