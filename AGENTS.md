@@ -10,6 +10,8 @@ This document provides a simplified developer guide for [flyline](.), a Bash plu
 - **[src/shell/bash/symbols.rs](src/shell/bash/symbols.rs)**: C-compatible definitions of GNU Bash internal types, structures, and global variables.
 - **[src/prompt_manager.rs](src/prompt_manager.rs)**: Asynchronous shell prompt widgets, PS1 configurations, and terminal animations.
 - **[crates/flybuffer](crates/flybuffer)**: Text state management, cursor movements, and undo/redo stacks.
+- **[crates/flyline-e2e/src/tests.rs](crates/flyline-e2e/src/tests.rs)**: `evp`-backed end-to-end PTY test suite (`libghostty-vt` frame assertions + raw PTY stream capture).
+- **[xtask/src/main.rs](xtask/src/main.rs)**: Workspace dev tasks (`cargo xtask format`, `check`, `e2e`).
 
 ## Useful Commands
 ```bash
@@ -29,12 +31,16 @@ cargo test --lib
 cargo test -p flycomp
 
 # Format the codebase after making changes
-cargo fmt
+cargo xtask format
 
-# Run Code Quality CI checks locally
-cargo fmt --all -- --check
-cargo clippy --workspace --all-features -- -D warnings
-cargo doc --workspace --no-deps --document-private-items
+# Run Code Quality CI checks locally (fmt --check, clippy, doc; add --test for unit tests)
+cargo xtask check
+
+# Run the evp-backed E2E PTY test suite locally (requires `evp` on PATH or built in ../evp)
+cargo xtask e2e
+
+# Run specific E2E test(s) by substring filter and save replays on failure
+cargo xtask e2e tab_completion --save-failures target/e2e-failures
 ```
 
 > [!TIP]
@@ -47,4 +53,7 @@ cargo doc --workspace --no-deps --document-private-items
    * Each cell associates a `ratatui::buffer::Cell` with a `Tag` enum (e.g., `Tag::Command`, `Tag::Suggestion`, `Tag::TutorialNext`).
    * Use `get_tagged_cell` in [src/app/mod.rs](src/app/mod.rs#L355) to map mouse events (`column`, `row`) to interactive components.
    * When drawing clickable elements or widgets, ensure they are written using tagged methods (like `write_tagged_span` or `write_tagged_line`).
+4. **Debugging & Verifying Features with `evp` E2E Tests**: When reproducing PTY/rendering bugs or implementing new interactive features (keybindings, completions, resizes, focus handling, syntax highlighting, UI layout), prefer adding or running a targeted test in [crates/flyline-e2e/src/tests.rs](crates/flyline-e2e/src/tests.rs) via `cargo xtask e2e <filter> --save-failures target/e2e-failures`.
+   * Each test drives a real Bash PTY through `evp` (`libghostty-vt`) and exposes reconstructed frames (exact text, RGB `fg`/`bg`, style flags, cursor), raw PTY bytes (`pty.raw`), and child exit status/signals (`--strict`).
+   * On failure, inspect `session.tape`, `recording.json`, `pty.raw`, `evp.stderr.txt`, and the generated `<test>.gif` in the `--save-failures` directory instead of guessing escape sequences. See [CONTRIBUTING.md](CONTRIBUTING.md) for full workflow commands.
 

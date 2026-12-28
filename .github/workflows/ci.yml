@@ -30,6 +30,7 @@ jobs:
           targets: |
             extract-integration-test-build-artifact
             extract-pre-bash-4-4-integration-test-build-artifact
+            flyline-e2e-artifact
             lib-tests
           set: |
             extract-integration-test-build-artifact.output=type=local,dest=${{ runner.temp }}/docker/build
@@ -83,6 +84,8 @@ jobs:
             bash-integration-test-${{ matrix.bash_version_slug }}.cache-to=type=gha,mode=max
             built-artifact.cache-from=type=gha
             built-artifact.cache-to=type=gha,mode=max
+            flyline-e2e-artifact.cache-from=type=gha
+            flyline-e2e-artifact.cache-to=type=gha,mode=max
 
   bash-integration-tests-pre-4-4:
     name: Bash integration tests (pre-4.4) using built library
@@ -123,4 +126,6 @@ jobs:
             bash-integration-test-${{ matrix.bash_version_slug }}.cache-to=type=gha,mode=max
             built-artifact.cache-from=type=gha
             built-artifact.cache-to=type=gha,mode=max
+            flyline-e2e-artifact.cache-from=type=gha
+            flyline-e2e-artifact.cache-to=type=gha,mode=max
 

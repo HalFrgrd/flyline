@@ -1,4 +1,7 @@
 
+[alias]
+xtask = "run --package xtask --"
+
 # We don't want to statically link musl.
 # These builds are for systems where bash is built with musl
 # and thus it is best to build the builtin with musl dynamically linked so at load time, the builtin can link to bash's symbols.

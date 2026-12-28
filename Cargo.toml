@@ -2,6 +2,13 @@
 members = [
     "crates/flybuffer",
     "crates/flycontent",
+    "crates/flyline-e2e",
+    "xtask",
+]
+default-members = [
+    ".",
+    "crates/flybuffer",
+    "crates/flycontent",
 ]
 
 [workspace.dependencies]

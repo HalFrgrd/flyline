@@ -54,6 +54,12 @@ target "lib-tests" {
     target = "flyline-lib-tests"
 }
 
+target "flyline-e2e-artifact" {
+    context = "."
+    dockerfile = "docker/builder.Dockerfile"
+    target = "flyline-e2e-artifact"
+}
+
 target "specific-bash-version" {
     context = "."
     dockerfile = "docker/specific_bash_version.Dockerfile"
@@ -84,6 +90,7 @@ target "bash-integration-tests" {
     context = "."
     contexts = {
         built-artifact = "target:extract-integration-test-build-artifact",
+        e2e-runner = "target:flyline-e2e-artifact",
         specific-bash-version = "target:specific-bash-version-${replace(docker_bash_version, ".", "_")}"
     }
     name = "bash-integration-test-${replace(docker_bash_version, ".", "_")}"
@@ -100,6 +107,7 @@ target "bash-integration-tests-pre-4-4" {
     context = "."
     contexts = {
         built-artifact = "target:extract-pre-bash-4-4-integration-test-build-artifact",
+        e2e-runner = "target:flyline-e2e-artifact",
         specific-bash-version = "target:specific-bash-version-${replace(docker_bash_version, ".", "_")}"
     }
     name = "bash-integration-test-${replace(docker_bash_version, ".", "_")}"
