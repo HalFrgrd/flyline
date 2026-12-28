@@ -1,5 +1,9 @@
 FROM specific-bash-version
 
+ENV EVP_VERSION=v0.22.0
+ENV EVP_INSTALL_DIR=/usr/local/bin
+RUN curl -sSfL https://raw.githubusercontent.com/HalFrgrd/evp/master/install.sh | sh
+
 # Write helpful comments to root's bashrc instead of copying a file
 RUN touch /root/.bashrc && \
 printf '%s\n' \
@@ -11,11 +15,7 @@ printf '%s\n' \
 RUN /bin/bash --version
 
 COPY --from=built-artifact /libflyline.so /
-COPY tests/focus_report_handoff.py /
-COPY tests/resize_no_delete_line.py /
-COPY tests/unload_in_startup.py /
+COPY --from=e2e-runner /flyline-e2e /usr/local/bin/flyline-e2e
 
 RUN script -q -c "/bin/bash -i -c \"flyline --version && echo 'SUCCESS: Test completed'\"" /dev/null
-RUN python3 /focus_report_handoff.py --bash /bin/bash --flyline /libflyline.so
-RUN python3 /resize_no_delete_line.py --bash /bin/bash --flyline /libflyline.so
-RUN python3 /unload_in_startup.py --bash /bin/bash --flyline /libflyline.so
+RUN flyline-e2e --bash /bin/bash --flyline /libflyline.so --evp /usr/local/bin/evp

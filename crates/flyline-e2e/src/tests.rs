@@ -3,7 +3,7 @@
 use anyhow::{Result, bail};
 use regex_lite::Regex;
 
-use crate::harness::{SessionBuilder, TestContext};
+use crate::harness::{E2eConfig, SessionBuilder, SessionRun, TestContext};
 
 /// Descriptor for a single E2E test case.
 pub struct TestCase {
@@ -36,6 +36,11 @@ pub fn all_tests() -> &'static [TestCase] {
             run: test_unload_in_prompt_command,
         },
         TestCase {
+            name: "unload_after_rcfile_load_at_prompt",
+            min_bash: Some((4, 4)),
+            run: test_unload_after_rcfile_load_at_prompt,
+        },
+        TestCase {
             name: "unload_and_reload_at_prompt",
             min_bash: Some((4, 4)),
             run: test_unload_and_reload_at_prompt,
@@ -66,6 +71,116 @@ pub fn all_tests() -> &'static [TestCase] {
             run: test_tab_completion_escape_restores_input,
         },
         TestCase {
+            name: "tab_completion_typing_refines_original_input",
+            min_bash: None,
+            run: test_tab_completion_typing_refines_original_input,
+        },
+        TestCase {
+            name: "tab_completion_accept_all_uses_original_span",
+            min_bash: None,
+            run: test_tab_completion_accept_all_uses_original_span,
+        },
+        TestCase {
+            name: "tab_completion_down_arrow_accept_and_execute",
+            min_bash: None,
+            run: test_tab_completion_down_arrow_accept_and_execute,
+        },
+        TestCase {
+            name: "tab_completion_shift_tab_wraps_backwards",
+            min_bash: None,
+            run: test_tab_completion_shift_tab_wraps_backwards,
+        },
+        TestCase {
+            name: "tab_completion_inline_background_becomes_selected_on_tab",
+            min_bash: None,
+            run: test_tab_completion_inline_background_becomes_selected_on_tab,
+        },
+        TestCase {
+            name: "tab_completion_automatic_menu_cancellation",
+            min_bash: None,
+            run: test_tab_completion_automatic_menu_cancellation,
+        },
+        TestCase {
+            name: "tab_completion_escape_cancels_pending_completion",
+            min_bash: None,
+            run: test_tab_completion_escape_cancels_pending_completion,
+        },
+        TestCase {
+            name: "tab_completion_typing_cancels_pending_preview",
+            min_bash: None,
+            run: test_tab_completion_typing_cancels_pending_preview,
+        },
+        TestCase {
+            name: "tab_completion_disabled_preview_accepts_on_first_enter",
+            min_bash: None,
+            run: test_tab_completion_disabled_preview_accepts_on_first_enter,
+        },
+        TestCase {
+            name: "tab_completion_explicit_preview_enabled",
+            min_bash: None,
+            run: test_tab_completion_explicit_preview_enabled,
+        },
+        TestCase {
+            name: "tab_completion_ctrl_j_accepts_before_executing",
+            min_bash: None,
+            run: test_tab_completion_ctrl_j_accepts_before_executing,
+        },
+        TestCase {
+            name: "tab_completion_preview_preserves_trailing_args",
+            min_bash: None,
+            run: test_tab_completion_preview_preserves_trailing_args,
+        },
+        TestCase {
+            name: "tab_completion_unselected_auto_suggestion_not_accepted_by_enter",
+            min_bash: None,
+            run: test_tab_completion_unselected_auto_suggestion_not_accepted_by_enter,
+        },
+        TestCase {
+            name: "tab_completion_selected_auto_suggestion_accept_and_execute",
+            min_bash: None,
+            run: test_tab_completion_selected_auto_suggestion_accept_and_execute,
+        },
+        TestCase {
+            name: "tab_completion_selected_preview_accepted_by_right_and_end",
+            min_bash: None,
+            run: test_tab_completion_selected_preview_accepted_by_right_and_end,
+        },
+        TestCase {
+            name: "tab_completion_hidden_inline_not_accepted_word_by_word",
+            min_bash: None,
+            run: test_tab_completion_hidden_inline_not_accepted_word_by_word,
+        },
+        TestCase {
+            name: "tab_completion_disabled_preview_preserves_inline_acceptance",
+            min_bash: None,
+            run: test_tab_completion_disabled_preview_preserves_inline_acceptance,
+        },
+        TestCase {
+            name: "tab_completion_mouse_click_retains_typed_position",
+            min_bash: None,
+            run: test_tab_completion_mouse_click_retains_typed_position,
+        },
+        TestCase {
+            name: "tab_completion_case_expanding_unicode_prefix",
+            min_bash: None,
+            run: test_tab_completion_case_expanding_unicode_prefix,
+        },
+        TestCase {
+            name: "tab_completion_escaped_filename_space",
+            min_bash: None,
+            run: test_tab_completion_escaped_filename_space,
+        },
+        TestCase {
+            name: "tab_completion_incomplete_command_multiline_continuation",
+            min_bash: None,
+            run: test_tab_completion_incomplete_command_multiline_continuation,
+        },
+        TestCase {
+            name: "tab_completion_enter_accept_is_single_undo_step",
+            min_bash: None,
+            run: test_tab_completion_enter_accept_is_single_undo_step,
+        },
+        TestCase {
             name: "syntax_highlighting_valid_vs_invalid_command",
             min_bash: None,
             run: test_syntax_highlighting_valid_vs_invalid_command,
@@ -86,6 +201,10 @@ fn find_last_subslice(haystack: &[u8], needle: &[u8]) -> Option<usize> {
     }
     haystack.windows(needle.len()).rposition(|w| w == needle)
 }
+
+// ---------------------------------------------------------------------------
+// Smoke & lifecycle / unload tests (#1101)
+// ---------------------------------------------------------------------------
 
 fn test_smoke_version_and_prompt(ctx: &mut TestContext<'_>) -> Result<()> {
     let session = ctx.run(
@@ -206,6 +325,35 @@ fn test_unload_in_prompt_command(ctx: &mut TestContext<'_>) -> Result<()> {
     Ok(())
 }
 
+fn test_unload_after_rcfile_load_at_prompt(ctx: &mut TestContext<'_>) -> Result<()> {
+    let session = ctx.run(
+        SessionBuilder::new("unload_rc_prompt")
+            .env("NO_COLOR", "1")
+            .rc_line("PS1='READY> '")
+            .rc_line("HISTFILE=/dev/null")
+            .rc_line("enable -f {LIB} flyline")
+            .tape("Wait+Screen@5s /READY>/")
+            .tape("Sleep 200ms")
+            .tape(r#"Type "enable -d flyline""#)
+            .tape("Enter")
+            .tape("Sleep 250ms")
+            .tape(r#"Type "echo 'AFTER_PROMPT_''UNLOAD'""#)
+            .tape("Enter")
+            .tape("Wait+Screen@5s /AFTER_PROMPT_UNLOAD/")
+            .tape("Sleep 150ms")
+            .tape(r#"Type "exit 0""#)
+            .tape("Enter")
+            .tape("Sleep 200ms"),
+    )?;
+    session.assert_clean_exit()?;
+
+    let screen = session.last_frame()?.screen_text();
+    if !screen.contains("AFTER_PROMPT_UNLOAD") {
+        bail!("missing AFTER_PROMPT_UNLOAD\n{}", session.screen_dump());
+    }
+    Ok(())
+}
+
 fn test_unload_and_reload_at_prompt(ctx: &mut TestContext<'_>) -> Result<()> {
     let session = ctx.run(
         SessionBuilder::new("unload_reload")
@@ -247,6 +395,10 @@ fn test_unload_and_reload_at_prompt(ctx: &mut TestContext<'_>) -> Result<()> {
     }
     Ok(())
 }
+
+// ---------------------------------------------------------------------------
+// Resize & focus protocol tests
+// ---------------------------------------------------------------------------
 
 fn run_resize_case(ctx: &mut TestContext<'_>, zellij: bool) -> Result<(bool, usize)> {
     let name = if zellij {
@@ -332,7 +484,7 @@ fn test_resize_direct_no_delete_line(ctx: &mut TestContext<'_>) -> Result<()> {
     if saw_delete_line {
         bail!("resizing a direct terminal emitted CSI M (DeleteLine)");
     }
-    // At most 2 rows with RSZ_PROMPT$: the previous command line (`RSZ_PROMPT$ echo BEFORE_RESIZE_MARK`)
+    // At most 2 rows with RSZ_PROMPT$: the previous command line (`RSZ_PROMPT$ echo ...`)
     // plus the single active prompt row. Stacking across 4 resizes would produce 3..6 rows.
     if max_prompt_rows > 2 {
         bail!("prompt stacked across direct-terminal resizes (saw {max_prompt_rows} prompt rows)");
@@ -355,18 +507,22 @@ fn test_focus_events_do_not_leak(ctx: &mut TestContext<'_>) -> Result<()> {
             .env("NO_COLOR", "1")
             .with_default_flyline_rc(ctx.cfg)
             .tape(r#"Wait+Screen@5s /\$/"#)
-            .tape("Sleep 300ms")
+            .tape("Sleep 250ms")
             // Focus events while active at prompt.
             .tape("FocusOut")
             .tape("FocusIn")
-            .tape("Sleep 150ms")
-            // Submit an empty command and fire FocusIn across the handoff window.
+            .tape("Sleep 100ms")
+            // Submit empty commands and fire FocusIn across the handoff boundary.
             .tape("Enter")
             .tape("FocusIn")
-            .tape("Sleep 300ms")
+            .tape("Sleep 250ms")
+            .tape("Enter")
+            .tape("Sleep 5ms")
+            .tape("FocusIn")
+            .tape("Sleep 250ms")
             .tape("FocusOut")
             .tape("FocusIn")
-            .tape("Sleep 150ms")
+            .tape("Sleep 100ms")
             .tape(r#"Type "echo 'FOCUS_CLEAN_''OK'""#)
             .tape("Enter")
             .tape("Wait+Screen@5s /FOCUS_CLEAN_OK/")
@@ -398,42 +554,122 @@ fn test_focus_events_do_not_leak(ctx: &mut TestContext<'_>) -> Result<()> {
     Ok(())
 }
 
-fn tab_cycle_builder(name: &str, cfg: &crate::harness::E2eConfig) -> SessionBuilder {
-    SessionBuilder::new(name)
+// ---------------------------------------------------------------------------
+// Tab completion & inline preview tests
+// ---------------------------------------------------------------------------
+
+#[derive(Default)]
+struct TabCycleOpts<'a> {
+    automatic: bool,
+    inline: bool,
+    preview: Option<bool>,
+    delay: Option<&'a str>,
+    mouse: bool,
+    files: &'a [&'a str],
+    extra_rc: &'a [&'a str],
+}
+
+fn tab_cycle_builder(name: &str, cfg: &E2eConfig, opts: &TabCycleOpts<'_>) -> SessionBuilder {
+    let mut builder = SessionBuilder::new(name)
         .size(100, 30)
         .with_default_flyline_rc(cfg)
         .rc_line(r#"__cycle() { printf '\nCYCLE_RESULT:<%s>\n' "$*"; }"#)
-        .rc_line("__complete_cycle() {")
+        .rc_line("__complete_cycle() {");
+    if let Some(delay) = opts.delay {
+        builder = builder.rc_line(format!("  sleep {delay}"));
+    }
+    builder = builder
         .rc_line("  COMPREPLY=()")
         .rc_line("  local value")
         .rc_line("  for value in far foo; do")
         .rc_line(r#"    [[ $value == "${COMP_WORDS[COMP_CWORD]}"* ]] && COMPREPLY+=("$value")"#)
         .rc_line("  done")
         .rc_line("  return 0")
-        .rc_line("}")
-        .rc_line("complete -o nospace -F __complete_cycle __cycle")
-        .rc_line("flyline mouse --mode disabled")
-        .rc_line(
-            "flyline suggestions --sort-order alphabetical --auto-suggest false --auto-suggest-inline false",
-        )
+        .rc_line("}");
+
+    if opts.files.is_empty() {
+        builder = builder.rc_line("complete -o nospace -F __complete_cycle __cycle");
+    } else {
+        for file in opts.files {
+            builder = builder.extra_file(*file, "");
+        }
+    }
+
+    builder = builder
+        .rc_line(format!(
+            "flyline mouse --mode {}",
+            if opts.mouse { "simple" } else { "disabled" }
+        ))
+        .rc_line(format!(
+            "flyline suggestions --sort-order alphabetical --auto-suggest {} --auto-suggest-inline {}",
+            opts.automatic, opts.inline
+        ));
+    if let Some(preview) = opts.preview {
+        builder = builder.rc_line(format!("flyline suggestions --inline-preview {preview}"));
+    }
+    builder = builder
         .rc_line("flyline key bind Ctrl+g 'always=submitOrNewline'")
+        .rc_line("flyline key bind Ctrl+y 'tabCompletionAvailable=tabCompletionAcceptAll'")
+        .rc_line("flyline key bind Ctrl+t 'tabCompletionEntrySelected=tabCompletionAcceptEntry'");
+    for line in opts.extra_rc {
+        builder = builder.rc_line(*line);
+    }
+    builder
+}
+
+fn assert_cycle_result_only(session: &SessionRun, expected: &str) -> Result<()> {
+    let want = format!("CYCLE_RESULT:<{expected}>");
+    let screen = session.last_frame()?.screen_text();
+    let results: Vec<&str> = screen
+        .lines()
+        .map(str::trim)
+        .filter(|l| l.starts_with("CYCLE_RESULT:<") && l.ends_with('>'))
+        .collect();
+    if results != vec![want.as_str()] {
+        bail!(
+            "expected only `{want}`, got {results:?}\n{}",
+            session.screen_dump()
+        );
+    }
+    Ok(())
+}
+
+fn assert_accepted_before_executing(
+    session: &SessionRun,
+    accepted_line: &str,
+    menu_marker: &str,
+) -> Result<()> {
+    let saw_accepted_only = session.frames.iter().any(|frame| {
+        let screen = frame.screen_text();
+        if screen.contains(menu_marker) || screen.contains("CYCLE_RESULT:") {
+            return false;
+        }
+        frame.find_ascii_cells(accepted_line).is_some()
+    });
+    if !saw_accepted_only {
+        bail!(
+            "did not observe `{accepted_line}` accepted without executing before second Enter\n{}",
+            session.screen_dump()
+        );
+    }
+    Ok(())
 }
 
 fn test_tab_completion_cycle_preview_and_accept(ctx: &mut TestContext<'_>) -> Result<()> {
     let session = ctx.run(
-        tab_cycle_builder("tab_cycle_accept", ctx.cfg)
+        tab_cycle_builder("tab_cycle_accept", ctx.cfg, &TabCycleOpts::default())
             .tape(r#"Wait+Screen@5s /\$/"#)
-            .tape("Sleep 300ms")
+            .tape("Sleep 250ms")
             .tape(r#"Type "__cycle f""#)
             .tape("Sleep 100ms")
             .tape("Tab")
             .tape("Wait+Screen@5s /CommandComp/")
-            .tape("Sleep 200ms")
+            .tape("Sleep 150ms")
             .tape("Tab")
-            .tape("Sleep 200ms")
+            .tape("Sleep 150ms")
             // First Enter accepts `foo` without executing it.
             .tape("Enter")
-            .tape("Sleep 250ms")
+            .tape("Sleep 200ms")
             // Second Enter executes `__cycle foo`.
             .tape("Enter")
             .tape("Wait+Screen@5s /CYCLE_RESULT:<foo>/")
@@ -444,10 +680,8 @@ fn test_tab_completion_cycle_preview_and_accept(ctx: &mut TestContext<'_>) -> Re
     )?;
     session.assert_clean_exit()?;
 
-    // 1. During Tab cycling, verify BOTH `far` (first Tab) and `foo` (second Tab)
-    //    render an italic+dim inline preview suffix while the cursor stays at
-    //    column 11 (0-based right after `$ __cycle f`). Flyline hides the
-    //    hardware cursor and paints a software cursor highlight on col 11.
+    // Verify BOTH `far` (first Tab) and `foo` (second Tab) render an italic+dim
+    // inline preview suffix while the cursor stays at column 11 (`$ __cycle f`).
     let has_preview_frame = |candidate: &str| {
         session.frames.iter().any(|frame| {
             if !frame.screen_text().contains("CommandComp") {
@@ -456,13 +690,9 @@ fn test_tab_completion_cycle_preview_and_accept(ctx: &mut TestContext<'_>) -> Re
             let Some((start_col, row, cells)) = frame.find_ascii_cells(candidate) else {
                 return false;
             };
-            let cursor_col = start_col + 11;
-            let cursor_at_11 = frame.cursor == Some((cursor_col, row))
-                || (cells[11].bg != frame.default_bg
-                    && cells[10].bg == frame.default_bg
-                    && cells[12].bg == frame.default_bg);
             let suffix = &cells[11..13];
-            cursor_at_11 && suffix.iter().all(|c| c.is_italic() && c.is_dim())
+            frame.has_cursor_at(start_col + 11, row)
+                && suffix.iter().all(|c| c.is_italic() && c.is_dim())
         })
     };
     if !has_preview_frame("$ __cycle far") {
@@ -478,41 +708,15 @@ fn test_tab_completion_cycle_preview_and_accept(ctx: &mut TestContext<'_>) -> Re
         );
     }
 
-    // 2. After first Enter, verify a frame exists where `CommandComp` closed and
-    //    `$ __cycle foo` is accepted non-italic WITHOUT having executed yet.
-    let saw_accepted_not_executed = session.frames.iter().any(|frame| {
-        let screen = frame.screen_text();
-        if screen.contains("CommandComp") || screen.contains("CYCLE_RESULT:") {
-            return false;
-        }
-        frame
-            .find_ascii_cells("$ __cycle foo")
-            .is_some_and(|(_, _, cells)| cells[11..13].iter().all(|c| !c.is_italic()))
-    });
-    if !saw_accepted_not_executed {
-        bail!(
-            "first Enter did not accept `$ __cycle foo` without executing\n{}",
-            session.screen_dump()
-        );
-    }
-
-    // 3. Final frame executed `foo` (and never `far`).
-    let final_screen = session.last_frame()?.screen_text();
-    if !final_screen.contains("CYCLE_RESULT:<foo>") || final_screen.contains("CYCLE_RESULT:<far>") {
-        bail!(
-            "unexpected final completion result\n{}",
-            session.screen_dump()
-        );
-    }
-
-    Ok(())
+    assert_accepted_before_executing(session, "$ __cycle foo", "CommandComp")?;
+    assert_cycle_result_only(session, "foo")
 }
 
 fn test_tab_completion_escape_restores_input(ctx: &mut TestContext<'_>) -> Result<()> {
     let session = ctx.run(
-        tab_cycle_builder("tab_cycle_escape", ctx.cfg)
+        tab_cycle_builder("tab_cycle_escape", ctx.cfg, &TabCycleOpts::default())
             .tape(r#"Wait+Screen@5s /\$/"#)
-            .tape("Sleep 300ms")
+            .tape("Sleep 250ms")
             .tape(r#"Type "__cycle f""#)
             .tape("Tab")
             .tape("Wait+Screen@5s /CommandComp/")
@@ -528,29 +732,753 @@ fn test_tab_completion_escape_restores_input(ctx: &mut TestContext<'_>) -> Resul
             .tape("Sleep 200ms"),
     )?;
     session.assert_clean_exit()?;
+    assert_cycle_result_only(session, "f")
+}
 
-    let final_screen = session.last_frame()?.screen_text();
-    if !final_screen.contains("CYCLE_RESULT:<f>") {
+fn test_tab_completion_typing_refines_original_input(ctx: &mut TestContext<'_>) -> Result<()> {
+    let session = ctx.run(
+        tab_cycle_builder("tab_refine", ctx.cfg, &TabCycleOpts::default())
+            .tape(r#"Wait+Screen@5s /\$/"#)
+            .tape("Sleep 250ms")
+            .tape(r#"Type "__cycle f""#)
+            .tape("Tab")
+            .tape("Wait+Screen@5s /CommandComp/")
+            .tape("Sleep 150ms")
+            .tape(r#"Type "o""#)
+            .tape("Sleep 150ms")
+            .tape("Escape")
+            .tape("Sleep 150ms")
+            .tape("Ctrl+g")
+            .tape("Wait+Screen@5s /CYCLE_RESULT:<fo>/")
+            .tape("Sleep 150ms")
+            .tape(r#"Type "exit 0""#)
+            .tape("Enter")
+            .tape("Sleep 200ms"),
+    )?;
+    session.assert_clean_exit()?;
+
+    // Cursor should be at col 11 after Tab (`$ __cycle f`) and col 12 after typing `o` (`$ __cycle fo`).
+    let saw_col_11 = session.frames.iter().any(|f| {
+        f.screen_text().contains("CommandComp")
+            && f.find_ascii_cells("$ __cycle f")
+                .is_some_and(|(c, r, _)| f.has_cursor_at(c + 11, r))
+    });
+    let saw_col_12 = session.frames.iter().any(|f| {
+        f.find_ascii_cells("$ __cycle fo")
+            .is_some_and(|(c, r, _)| f.has_cursor_at(c + 12, r))
+    });
+    if !saw_col_11 || !saw_col_12 {
         bail!(
-            "Escape did not preserve original input `f`\n{}",
+            "cursor did not track refinement from col 11 ({saw_col_11}) to col 12 ({saw_col_12})\n{}",
             session.screen_dump()
         );
     }
+
+    assert_cycle_result_only(session, "fo")
+}
+
+fn test_tab_completion_accept_all_uses_original_span(ctx: &mut TestContext<'_>) -> Result<()> {
+    let session = ctx.run(
+        tab_cycle_builder("tab_accept_all", ctx.cfg, &TabCycleOpts::default())
+            .tape(r#"Wait+Screen@5s /\$/"#)
+            .tape("Sleep 250ms")
+            .tape(r#"Type "__cycle f""#)
+            .tape("Tab")
+            .tape("Wait+Screen@5s /CommandComp/")
+            .tape("Sleep 100ms")
+            .tape("Ctrl+y")
+            .tape("Sleep 150ms")
+            .tape("Ctrl+g")
+            .tape("Wait+Screen@5s /CYCLE_RESULT:<far foo>/")
+            .tape("Sleep 150ms")
+            .tape(r#"Type "exit 0""#)
+            .tape("Enter")
+            .tape("Sleep 200ms"),
+    )?;
+    session.assert_clean_exit()?;
+    assert_cycle_result_only(session, "far foo")
+}
+
+fn test_tab_completion_down_arrow_accept_and_execute(ctx: &mut TestContext<'_>) -> Result<()> {
+    let session = ctx.run(
+        tab_cycle_builder("tab_down_arrow", ctx.cfg, &TabCycleOpts::default())
+            .tape(r#"Wait+Screen@5s /\$/"#)
+            .tape("Sleep 250ms")
+            .tape(r#"Type "__cycle f""#)
+            .tape("Tab")
+            .tape("Wait+Screen@5s /CommandComp/")
+            .tape("Down")
+            .tape("Sleep 150ms")
+            .tape("Enter")
+            .tape("Sleep 200ms")
+            .tape("Enter")
+            .tape("Wait+Screen@5s /CYCLE_RESULT:<foo>/")
+            .tape("Sleep 150ms")
+            .tape(r#"Type "exit 0""#)
+            .tape("Enter")
+            .tape("Sleep 200ms"),
+    )?;
+    session.assert_clean_exit()?;
+    assert_accepted_before_executing(session, "$ __cycle foo", "CommandComp")?;
+    assert_cycle_result_only(session, "foo")
+}
+
+fn test_tab_completion_shift_tab_wraps_backwards(ctx: &mut TestContext<'_>) -> Result<()> {
+    let session = ctx.run(
+        tab_cycle_builder("tab_shift_tab", ctx.cfg, &TabCycleOpts::default())
+            .tape(r#"Wait+Screen@5s /\$/"#)
+            .tape("Sleep 250ms")
+            .tape(r#"Type "__cycle f""#)
+            .tape("Tab")
+            .tape("Wait+Screen@5s /CommandComp/")
+            .tape("Shift+Tab")
+            .tape("Sleep 150ms")
+            .tape("Enter")
+            .tape("Sleep 200ms")
+            .tape("Enter")
+            .tape("Wait+Screen@5s /CYCLE_RESULT:<foo>/")
+            .tape("Sleep 150ms")
+            .tape(r#"Type "exit 0""#)
+            .tape("Enter")
+            .tape("Sleep 200ms"),
+    )?;
+    session.assert_clean_exit()?;
+    assert_accepted_before_executing(session, "$ __cycle foo", "CommandComp")?;
+    assert_cycle_result_only(session, "foo")
+}
+
+fn test_tab_completion_inline_background_becomes_selected_on_tab(
+    ctx: &mut TestContext<'_>,
+) -> Result<()> {
+    let opts = TabCycleOpts {
+        inline: true,
+        ..Default::default()
+    };
+    let session = ctx.run(
+        tab_cycle_builder("tab_inline_bg", ctx.cfg, &opts)
+            .tape(r#"Wait+Screen@5s /\$/"#)
+            .tape("Sleep 250ms")
+            .tape(r#"Copy "__cycle f""#)
+            .tape("Paste")
+            .tape("Sleep 100ms")
+            .tape("Right")
+            .tape("Sleep 350ms")
+            .tape("Tab")
+            .tape("Wait+Screen@5s /CommandComp/")
+            .tape("Tab")
+            .tape("Sleep 150ms")
+            .tape("Enter")
+            .tape("Sleep 200ms")
+            .tape("Enter")
+            .tape("Wait+Screen@5s /CYCLE_RESULT:<foo>/")
+            .tape("Sleep 150ms")
+            .tape(r#"Type "exit 0""#)
+            .tape("Enter")
+            .tape("Sleep 200ms"),
+    )?;
+    session.assert_clean_exit()?;
+    assert_accepted_before_executing(session, "$ __cycle foo", "CommandComp")?;
+    assert_cycle_result_only(session, "foo")
+}
+
+fn test_tab_completion_automatic_menu_cancellation(ctx: &mut TestContext<'_>) -> Result<()> {
+    let opts = TabCycleOpts {
+        automatic: true,
+        ..Default::default()
+    };
+    let session = ctx.run(
+        tab_cycle_builder("tab_auto_cancel", ctx.cfg, &opts)
+            .tape(r#"Wait+Screen@5s /\$/"#)
+            .tape("Sleep 250ms")
+            .tape(r#"Copy "__cycle f""#)
+            .tape("Paste")
+            .tape("Sleep 100ms")
+            .tape("Right")
+            .tape("Wait+Screen@5s /│far/")
+            .tape("Down")
+            .tape("Sleep 150ms")
+            .tape("Escape")
+            .tape("Sleep 150ms")
+            .tape("Ctrl+g")
+            .tape("Wait+Screen@5s /CYCLE_RESULT:<f>/")
+            .tape("Sleep 150ms")
+            .tape(r#"Type "exit 0""#)
+            .tape("Enter")
+            .tape("Sleep 200ms"),
+    )?;
+    session.assert_clean_exit()?;
+    assert_cycle_result_only(session, "f")
+}
+
+fn test_tab_completion_escape_cancels_pending_completion(ctx: &mut TestContext<'_>) -> Result<()> {
+    let opts = TabCycleOpts {
+        delay: Some("0.35"),
+        ..Default::default()
+    };
+    let session = ctx.run(
+        tab_cycle_builder("tab_esc_pending", ctx.cfg, &opts)
+            .tape(r#"Wait+Screen@5s /\$/"#)
+            .tape("Sleep 250ms")
+            .tape(r#"Type "__cycle f""#)
+            .tape("Tab")
+            .tape("Sleep 80ms")
+            .tape("Escape")
+            .tape("Sleep 450ms")
+            .tape("Ctrl+g")
+            .tape("Wait+Screen@5s /CYCLE_RESULT:<f>/")
+            .tape("Sleep 150ms")
+            .tape(r#"Type "exit 0""#)
+            .tape("Enter")
+            .tape("Sleep 200ms"),
+    )?;
+    session.assert_clean_exit()?;
+    assert_cycle_result_only(session, "f")
+}
+
+fn test_tab_completion_typing_cancels_pending_preview(ctx: &mut TestContext<'_>) -> Result<()> {
+    let opts = TabCycleOpts {
+        delay: Some("0.35"),
+        ..Default::default()
+    };
+    let session = ctx.run(
+        tab_cycle_builder("tab_type_pending", ctx.cfg, &opts)
+            .tape(r#"Wait+Screen@5s /\$/"#)
+            .tape("Sleep 250ms")
+            .tape(r#"Type "__cycle f""#)
+            .tape("Tab")
+            .tape("Sleep 80ms")
+            .tape(r#"Type "b""#)
+            .tape("Sleep 450ms")
+            .tape("Ctrl+g")
+            .tape("Wait+Screen@5s /CYCLE_RESULT:<fb>/")
+            .tape("Sleep 150ms")
+            .tape(r#"Type "exit 0""#)
+            .tape("Enter")
+            .tape("Sleep 200ms"),
+    )?;
+    session.assert_clean_exit()?;
+    assert_cycle_result_only(session, "fb")
+}
+
+fn test_tab_completion_disabled_preview_accepts_on_first_enter(
+    ctx: &mut TestContext<'_>,
+) -> Result<()> {
+    let opts = TabCycleOpts {
+        preview: Some(false),
+        ..Default::default()
+    };
+    let session = ctx.run(
+        tab_cycle_builder("tab_no_preview", ctx.cfg, &opts)
+            .tape(r#"Wait+Screen@5s /\$/"#)
+            .tape("Sleep 250ms")
+            .tape(r#"Type "__cycle f""#)
+            .tape("Tab")
+            .tape("Wait+Screen@5s /CommandComp/")
+            .tape("Sleep 150ms")
+            .tape("Tab")
+            .tape("Sleep 150ms")
+            .tape("Enter")
+            .tape("Sleep 200ms")
+            .tape("Enter")
+            .tape("Wait+Screen@5s /CYCLE_RESULT:<foo>/")
+            .tape("Sleep 150ms")
+            .tape(r#"Type "exit 0""#)
+            .tape("Enter")
+            .tape("Sleep 200ms"),
+    )?;
+    session.assert_clean_exit()?;
+
+    // With `--inline-preview false`, the prompt must NOT render an italic preview suffix.
+    let saw_italic_preview = session.frames.iter().any(|frame| {
+        if !frame.screen_text().contains("CommandComp") {
+            return false;
+        }
+        ["$ __cycle far", "$ __cycle foo"].iter().any(|cand| {
+            frame
+                .find_ascii_cells(cand)
+                .is_some_and(|(_, _, cells)| cells[11..13].iter().any(|c| c.is_italic()))
+        })
+    });
+    if saw_italic_preview {
+        bail!(
+            "inline preview was still rendered in italics despite `--inline-preview false`\n{}",
+            session.screen_dump()
+        );
+    }
+
+    assert_accepted_before_executing(session, "$ __cycle foo", "CommandComp")?;
+    assert_cycle_result_only(session, "foo")
+}
+
+fn test_tab_completion_explicit_preview_enabled(ctx: &mut TestContext<'_>) -> Result<()> {
+    let opts = TabCycleOpts {
+        preview: Some(true),
+        ..Default::default()
+    };
+    let session = ctx.run(
+        tab_cycle_builder("tab_preview_on", ctx.cfg, &opts)
+            .tape(r#"Wait+Screen@5s /\$/"#)
+            .tape("Sleep 250ms")
+            .tape(r#"Type "__cycle f""#)
+            .tape("Tab")
+            .tape("Wait+Screen@5s /CommandComp/")
+            .tape("Tab")
+            .tape("Sleep 150ms")
+            .tape("Enter")
+            .tape("Sleep 200ms")
+            .tape("Enter")
+            .tape("Wait+Screen@5s /CYCLE_RESULT:<foo>/")
+            .tape("Sleep 150ms")
+            .tape(r#"Type "exit 0""#)
+            .tape("Enter")
+            .tape("Sleep 200ms"),
+    )?;
+    session.assert_clean_exit()?;
+    assert_accepted_before_executing(session, "$ __cycle foo", "CommandComp")?;
+    assert_cycle_result_only(session, "foo")
+}
+
+fn test_tab_completion_ctrl_j_accepts_before_executing(ctx: &mut TestContext<'_>) -> Result<()> {
+    for preview in [None, Some(false)] {
+        let opts = TabCycleOpts {
+            preview,
+            ..Default::default()
+        };
+        let session = ctx.run(
+            tab_cycle_builder("tab_ctrl_j", ctx.cfg, &opts)
+                .tape(r#"Wait+Screen@5s /\$/"#)
+                .tape("Sleep 250ms")
+                .tape(r#"Type "__cycle f""#)
+                .tape("Tab")
+                .tape("Wait+Screen@5s /CommandComp/")
+                .tape("Tab")
+                .tape("Sleep 150ms")
+                .tape("Ctrl+j")
+                .tape("Sleep 200ms")
+                .tape("Ctrl+j")
+                .tape("Wait+Screen@5s /CYCLE_RESULT:<foo>/")
+                .tape("Sleep 150ms")
+                .tape(r#"Type "exit 0""#)
+                .tape("Enter")
+                .tape("Sleep 200ms"),
+        )?;
+        session.assert_clean_exit()?;
+        assert_accepted_before_executing(session, "$ __cycle foo", "CommandComp")?;
+        assert_cycle_result_only(session, "foo")?;
+    }
     Ok(())
 }
+
+fn test_tab_completion_preview_preserves_trailing_args(ctx: &mut TestContext<'_>) -> Result<()> {
+    let session = ctx.run(
+        tab_cycle_builder("tab_trailing_args", ctx.cfg, &TabCycleOpts::default())
+            .tape(r#"Wait+Screen@5s /\$/"#)
+            .tape("Sleep 250ms")
+            .tape(r#"Type "__cycle f tail""#)
+            .tape("Left 5")
+            .tape("Sleep 100ms")
+            .tape("Tab")
+            .tape("Wait+Screen@5s /CommandComp/")
+            .tape("Tab")
+            .tape("Sleep 150ms")
+            .tape("Enter")
+            .tape("Sleep 200ms")
+            .tape("Enter")
+            .tape("Wait+Screen@5s /CYCLE_RESULT:<foo tail>/")
+            .tape("Sleep 150ms")
+            .tape(r#"Type "exit 0""#)
+            .tape("Enter")
+            .tape("Sleep 200ms"),
+    )?;
+    session.assert_clean_exit()?;
+    assert_accepted_before_executing(session, "$ __cycle foo tail", "CommandComp")?;
+    assert_cycle_result_only(session, "foo tail")
+}
+
+fn test_tab_completion_unselected_auto_suggestion_not_accepted_by_enter(
+    ctx: &mut TestContext<'_>,
+) -> Result<()> {
+    let opts = TabCycleOpts {
+        automatic: true,
+        ..Default::default()
+    };
+    let session = ctx.run(
+        tab_cycle_builder("tab_unselected_auto", ctx.cfg, &opts)
+            .tape(r#"Wait+Screen@5s /\$/"#)
+            .tape("Sleep 250ms")
+            .tape(r#"Copy "__cycle f""#)
+            .tape("Paste")
+            .tape("Sleep 100ms")
+            .tape("Right")
+            .tape("Wait+Screen@5s /│far/")
+            .tape("Sleep 100ms")
+            .tape("Enter")
+            .tape("Wait+Screen@5s /CYCLE_RESULT:<f>/")
+            .tape("Sleep 150ms")
+            .tape(r#"Type "exit 0""#)
+            .tape("Enter")
+            .tape("Sleep 200ms"),
+    )?;
+    session.assert_clean_exit()?;
+    assert_cycle_result_only(session, "f")
+}
+
+fn test_tab_completion_selected_auto_suggestion_accept_and_execute(
+    ctx: &mut TestContext<'_>,
+) -> Result<()> {
+    let opts = TabCycleOpts {
+        automatic: true,
+        ..Default::default()
+    };
+    let session = ctx.run(
+        tab_cycle_builder("tab_selected_auto", ctx.cfg, &opts)
+            .tape(r#"Wait+Screen@5s /\$/"#)
+            .tape("Sleep 250ms")
+            .tape(r#"Copy "__cycle f""#)
+            .tape("Paste")
+            .tape("Sleep 100ms")
+            .tape("Right")
+            .tape("Wait+Screen@5s /│far/")
+            .tape("Down")
+            .tape("Sleep 150ms")
+            .tape("Enter")
+            .tape("Sleep 200ms")
+            .tape("Enter")
+            .tape("Wait+Screen@5s /CYCLE_RESULT:<far>/")
+            .tape("Sleep 150ms")
+            .tape(r#"Type "exit 0""#)
+            .tape("Enter")
+            .tape("Sleep 200ms"),
+    )?;
+    session.assert_clean_exit()?;
+    assert_accepted_before_executing(session, "$ __cycle far", "│foo")?;
+    assert_cycle_result_only(session, "far")
+}
+
+fn test_tab_completion_selected_preview_accepted_by_right_and_end(
+    ctx: &mut TestContext<'_>,
+) -> Result<()> {
+    let opts = TabCycleOpts {
+        automatic: true,
+        inline: true,
+        ..Default::default()
+    };
+    for accept_key in ["Right", "End"] {
+        let session = ctx.run(
+            tab_cycle_builder(&format!("tab_accept_{accept_key}"), ctx.cfg, &opts)
+                .tape(r#"Wait+Screen@5s /\$/"#)
+                .tape("Sleep 250ms")
+                .tape(r#"Copy "__cycle f""#)
+                .tape("Paste")
+                .tape("Sleep 100ms")
+                .tape("Right")
+                .tape("Wait+Screen@5s /│far/")
+                .tape("Down")
+                .tape("Sleep 150ms")
+                .tape("Down")
+                .tape("Sleep 150ms")
+                .tape(accept_key)
+                .tape("Sleep 150ms")
+                .tape("Escape")
+                .tape("Sleep 100ms")
+                .tape("Ctrl+g")
+                .tape("Wait+Screen@5s /CYCLE_RESULT:<foo>/")
+                .tape("Sleep 150ms")
+                .tape(r#"Type "exit 0""#)
+                .tape("Enter")
+                .tape("Sleep 200ms"),
+        )?;
+        session.assert_clean_exit()?;
+        assert_cycle_result_only(session, "foo")?;
+    }
+    Ok(())
+}
+
+fn test_tab_completion_hidden_inline_not_accepted_word_by_word(
+    ctx: &mut TestContext<'_>,
+) -> Result<()> {
+    let opts = TabCycleOpts {
+        automatic: true,
+        inline: true,
+        ..Default::default()
+    };
+    let session = ctx.run(
+        tab_cycle_builder("tab_hidden_inline_word", ctx.cfg, &opts)
+            .tape(r#"Wait+Screen@5s /\$/"#)
+            .tape("Sleep 250ms")
+            .tape(r#"Copy "__cycle f""#)
+            .tape("Paste")
+            .tape("Sleep 100ms")
+            .tape("Right")
+            .tape("Wait+Screen@5s /│far/")
+            .tape("Down")
+            .tape("Sleep 150ms")
+            .tape("Down")
+            .tape("Sleep 150ms")
+            .tape("Ctrl+Right")
+            .tape("Sleep 150ms")
+            .tape("Escape")
+            .tape("Sleep 100ms")
+            .tape("Ctrl+g")
+            .tape("Wait+Screen@5s /CYCLE_RESULT:<f>/")
+            .tape("Sleep 150ms")
+            .tape(r#"Type "exit 0""#)
+            .tape("Enter")
+            .tape("Sleep 200ms"),
+    )?;
+    session.assert_clean_exit()?;
+    assert_cycle_result_only(session, "f")
+}
+
+fn test_tab_completion_disabled_preview_preserves_inline_acceptance(
+    ctx: &mut TestContext<'_>,
+) -> Result<()> {
+    let opts = TabCycleOpts {
+        automatic: true,
+        inline: true,
+        preview: Some(false),
+        ..Default::default()
+    };
+    let session = ctx.run(
+        tab_cycle_builder("tab_no_preview_inline", ctx.cfg, &opts)
+            .tape(r#"Wait+Screen@5s /\$/"#)
+            .tape("Sleep 250ms")
+            .tape(r#"Copy "__cycle f""#)
+            .tape("Paste")
+            .tape("Sleep 100ms")
+            .tape("Right")
+            .tape("Wait+Screen@5s /│far/")
+            .tape("Down")
+            .tape("Sleep 150ms")
+            .tape("Down")
+            .tape("Sleep 150ms")
+            .tape("Right")
+            .tape("Sleep 150ms")
+            .tape("Enter")
+            .tape("Wait+Screen@5s /CYCLE_RESULT:<far>/")
+            .tape("Sleep 150ms")
+            .tape(r#"Type "exit 0""#)
+            .tape("Enter")
+            .tape("Sleep 200ms"),
+    )?;
+    session.assert_clean_exit()?;
+    assert_cycle_result_only(session, "far")
+}
+
+fn test_tab_completion_mouse_click_retains_typed_position(ctx: &mut TestContext<'_>) -> Result<()> {
+    for preview in [true, false] {
+        let opts = TabCycleOpts {
+            mouse: true,
+            preview: Some(preview),
+            ..Default::default()
+        };
+        let session = ctx.run(
+            tab_cycle_builder(&format!("tab_mouse_p{preview}"), ctx.cfg, &opts)
+                .tape(r#"Wait+Screen@5s /\$/"#)
+                .tape("Sleep 250ms")
+                .tape(r#"Type "__cycle f""#)
+                .tape("Tab")
+                .tape("Wait+Screen@5s /CommandComp/")
+                .tape("Sleep 150ms")
+                // 0-based col 10, row 0 is the typed 'f' in `$ __cycle f`.
+                .tape("Click 10 0")
+                .tape("Sleep 150ms")
+                .tape(r#"Type "X""#)
+                .tape("Sleep 150ms")
+                .tape("Escape")
+                .tape("Sleep 100ms")
+                .tape("Ctrl+g")
+                .tape("Wait+Screen@5s /CYCLE_RESULT:<Xf>/")
+                .tape("Sleep 150ms")
+                .tape(r#"Type "exit 0""#)
+                .tape("Enter")
+                .tape("Sleep 200ms"),
+        )?;
+        session.assert_clean_exit()?;
+        assert_cycle_result_only(session, "Xf")?;
+    }
+    Ok(())
+}
+
+fn test_tab_completion_case_expanding_unicode_prefix(ctx: &mut TestContext<'_>) -> Result<()> {
+    let opts = TabCycleOpts {
+        extra_rc: &[
+            "flyline suggestions set-fuzzy-mode none",
+            "__complete_cycle() { COMPREPLY=('İabc' 'i\u{0307}xyz'); }",
+        ],
+        ..Default::default()
+    };
+
+    for (label, typed, extra_tab, expected) in [
+        ("combining_dot", "i\u{0307}", true, "İabc"),
+        ("capital_dotted_i", "İ", false, "i\u{0307}xyz"),
+    ] {
+        let mut builder = tab_cycle_builder(&format!("tab_unicode_{label}"), ctx.cfg, &opts)
+            .tape(r#"Wait+Screen@5s /\$/"#)
+            .tape("Sleep 250ms")
+            .tape(format!(r#"Type "__cycle {typed}""#))
+            .tape("Tab")
+            .tape("Wait+Screen@5s /CommandComp/")
+            .tape("Sleep 150ms");
+        if extra_tab {
+            builder = builder.tape("Tab").tape("Sleep 150ms");
+        }
+        let session = ctx.run(
+            builder
+                .tape("Enter")
+                .tape("Sleep 200ms")
+                .tape("Enter")
+                .tape(format!("Wait+Screen@5s /CYCLE_RESULT:<{expected}>/"))
+                .tape("Sleep 150ms")
+                .tape(r#"Type "exit 0""#)
+                .tape("Enter")
+                .tape("Sleep 200ms"),
+        )?;
+        session.assert_clean_exit()?;
+
+        // While the menu is open, cursor must stay at col 11 (`$ __cycle ` = 10 cols + 1 grapheme).
+        let saw_col_11 = session.frames.iter().any(|f| {
+            f.screen_text().contains("CommandComp")
+                && f.find_ascii_cells("$ __cycle ")
+                    .is_some_and(|(c, r, _)| f.has_cursor_at(c + 11, r))
+        });
+        if !saw_col_11 {
+            bail!(
+                "case-expanding Unicode prefix ({label}) did not keep cursor at col 11\n{}",
+                session.screen_dump()
+            );
+        }
+
+        // Verify first Enter accepted without executing immediately.
+        let saw_closed_before_exec = session.frames.iter().any(|f| {
+            let screen = f.screen_text();
+            !screen.contains("CommandComp")
+                && !screen.contains("CYCLE_RESULT:")
+                && screen.contains(expected)
+        });
+        if !saw_closed_before_exec {
+            bail!(
+                "case-expanding Unicode prefix ({label}) executed before second Enter\n{}",
+                session.screen_dump()
+            );
+        }
+
+        assert_cycle_result_only(session, expected)?;
+    }
+    Ok(())
+}
+
+fn test_tab_completion_escaped_filename_space(ctx: &mut TestContext<'_>) -> Result<()> {
+    let opts = TabCycleOpts {
+        files: &["foo one", "foo two"],
+        ..Default::default()
+    };
+    let session = ctx.run(
+        tab_cycle_builder("tab_escaped_space", ctx.cfg, &opts)
+            .tape(r#"Wait+Screen@5s /\$/"#)
+            .tape("Sleep 250ms")
+            .tape(r#"Copy "__cycle foo\\ ""#)
+            .tape("Paste")
+            .tape("Sleep 200ms")
+            .tape("Tab")
+            .tape("Wait+Screen@5s /FilenameExpansion/")
+            .tape("Sleep 150ms")
+            .tape("Enter")
+            .tape("Sleep 200ms")
+            .tape("Enter")
+            .tape("Wait+Screen@5s /CYCLE_RESULT:<foo one>/")
+            .tape("Sleep 150ms")
+            .tape(r#"Type "exit 0""#)
+            .tape("Enter")
+            .tape("Sleep 200ms"),
+    )?;
+    session.assert_clean_exit()?;
+
+    // `$ __cycle foo\ ` is 15 cells, so cursor stays at 0-based col 15 during preview.
+    let saw_col_15 = session.frames.iter().any(|f| {
+        f.screen_text().contains("FilenameExpansion")
+            && f.find_ascii_cells(r#"$ __cycle foo\ "#)
+                .is_some_and(|(c, r, _)| f.has_cursor_at(c + 15, r))
+    });
+    if !saw_col_15 {
+        bail!(
+            "escaped filename space did not keep cursor at col 15 during preview\n{}",
+            session.screen_dump()
+        );
+    }
+
+    assert_accepted_before_executing(session, r#"$ __cycle foo\ one"#, "FilenameExpansion")?;
+    assert_cycle_result_only(session, "foo one")
+}
+
+fn test_tab_completion_incomplete_command_multiline_continuation(
+    ctx: &mut TestContext<'_>,
+) -> Result<()> {
+    let session = ctx.run(
+        tab_cycle_builder("tab_multiline", ctx.cfg, &TabCycleOpts::default())
+            .tape(r#"Wait+Screen@5s /\$/"#)
+            .tape("Sleep 250ms")
+            .tape(r#"Type "if __cycle f""#)
+            .tape("Tab")
+            .tape("Wait+Screen@5s /CommandComp/")
+            .tape("Sleep 150ms")
+            .tape("Enter")
+            .tape("Sleep 150ms")
+            .tape("Enter")
+            .tape("Sleep 150ms")
+            .tape(r#"Type "then :; fi""#)
+            .tape("Enter")
+            .tape("Wait+Screen@5s /CYCLE_RESULT:<far>/")
+            .tape("Sleep 150ms")
+            .tape(r#"Type "exit 0""#)
+            .tape("Enter")
+            .tape("Sleep 200ms"),
+    )?;
+    session.assert_clean_exit()?;
+    assert_cycle_result_only(session, "far")
+}
+
+fn test_tab_completion_enter_accept_is_single_undo_step(ctx: &mut TestContext<'_>) -> Result<()> {
+    let session = ctx.run(
+        tab_cycle_builder("tab_undo_accept", ctx.cfg, &TabCycleOpts::default())
+            .tape(r#"Wait+Screen@5s /\$/"#)
+            .tape("Sleep 250ms")
+            .tape(r#"Type "__cycle f""#)
+            .tape("Tab")
+            .tape("Wait+Screen@5s /CommandComp/")
+            .tape("Tab")
+            .tape("Sleep 150ms")
+            .tape("Enter")
+            .tape("Sleep 150ms")
+            .tape("Ctrl+z")
+            .tape("Sleep 150ms")
+            .tape("Ctrl+g")
+            .tape("Wait+Screen@5s /CYCLE_RESULT:<f>/")
+            .tape("Sleep 150ms")
+            .tape(r#"Type "exit 0""#)
+            .tape("Enter")
+            .tape("Sleep 200ms"),
+    )?;
+    session.assert_clean_exit()?;
+    assert_cycle_result_only(session, "f")
+}
+
+// ---------------------------------------------------------------------------
+// Syntax highlighting tests
+// ---------------------------------------------------------------------------
 
 fn test_syntax_highlighting_valid_vs_invalid_command(ctx: &mut TestContext<'_>) -> Result<()> {
     let session = ctx.run(
         SessionBuilder::new("syntax_highlight")
             .with_default_flyline_rc(ctx.cfg)
             .tape(r#"Wait+Screen@5s /\$/"#)
-            .tape("Sleep 300ms")
-            .tape(r#"Type "echo hi""#)
             .tape("Sleep 250ms")
+            .tape(r#"Type "echo hi""#)
+            .tape("Sleep 200ms")
             .tape("Ctrl+u")
             .tape("Sleep 150ms")
             .tape(r#"Type "__not_a_real_cmd_xyz""#)
-            .tape("Sleep 250ms")
+            .tape("Sleep 200ms")
             .tape("Ctrl+u")
             .tape("Sleep 100ms")
             .tape(r#"Type "exit 0""#)

@@ -262,6 +262,29 @@ impl ScreenFrame {
         rows.join("\n")
     }
 
+    /// Check whether either the hardware cursor or Flyline's software block
+    /// cursor highlight sits at 0-based `(col, row)`.
+    pub fn has_cursor_at(&self, col: u16, row: u16) -> bool {
+        if self.cursor == Some((col, row)) {
+            return true;
+        }
+        let Some(cur) = self.cell(col, row) else {
+            return false;
+        };
+        if cur.bg == self.default_bg {
+            return false;
+        }
+        let left_plain = col == 0
+            || self
+                .cell(col - 1, row)
+                .is_some_and(|c| c.bg == self.default_bg);
+        let right_plain = col + 1 >= self.cols
+            || self
+                .cell(col + 1, row)
+                .is_some_and(|c| c.bg == self.default_bg);
+        left_plain && right_plain
+    }
+
     /// Find the first `(col, row)` where `needle` appears on a single row,
     /// returning the corresponding cell slice for ASCII/single-cell matches.
     pub fn find_ascii_cells(&self, needle: &str) -> Option<(u16, u16, &[CellSnap])> {

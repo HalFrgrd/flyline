@@ -53,8 +53,14 @@ FROM flyline-builder AS flyline-lib-tests
 ARG CARGO_FEATURES
 RUN cargo test --release ${CARGO_FEATURES:+--features $CARGO_FEATURES} --lib
 
+FROM flyline-builder AS flyline-e2e-builder
+RUN cargo build --release -p flyline-e2e --bin flyline-e2e
+
 
 # Build image with output. This won't have anything in the file system apart from the built library
 # this makes it convenient to copy the built library without creating a container
 FROM scratch AS flyline-built-artifact
 COPY --from=flyline-builder /app/target/release/libflyline.so /libflyline.so
+
+FROM scratch AS flyline-e2e-artifact
+COPY --from=flyline-e2e-builder /app/target/release/flyline-e2e /flyline-e2e

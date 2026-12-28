@@ -327,6 +327,30 @@ fn find_bash_bin(override_path: Option<PathBuf>) -> Result<PathBuf> {
         .context("could not find any `bash` binary; pass `--bash /path/to/bash`")
 }
 
+fn check_evp_supports_e2e(evp_bin: &Path) -> Result<()> {
+    let out = Command::new(evp_bin)
+        .arg("--help")
+        .output()
+        .with_context(|| format!("failed to run `{}` --help", evp_bin.display()))?;
+    let help = String::from_utf8_lossy(&out.stdout);
+    if !help.contains("--strict") {
+        let ver = Command::new(evp_bin)
+            .arg("--version")
+            .output()
+            .ok()
+            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "unknown version".to_string());
+        bail!(
+            "`{}` ({ver}) is too old for `flyline-e2e` (requires evp >= v0.22.0 with `--strict`, \
+             `Resize`, `FocusIn`/`FocusOut`, and `.raw` support). Upgrade `evp`, pass `--evp`, \
+             or build `../evp`.",
+            evp_bin.display()
+        );
+    }
+    Ok(())
+}
+
 fn find_on_path(bin: &str) -> Option<PathBuf> {
     let path_var = std::env::var_os("PATH")?;
     for dir in std::env::split_paths(&path_var) {
@@ -379,6 +403,7 @@ fn run_e2e(root: &Path, args: E2eArgs) -> Result<()> {
 
     let bash_bin = find_bash_bin(args.bash)?;
     let evp_bin = find_evp_bin(root, args.evp)?;
+    check_evp_supports_e2e(&evp_bin)?;
 
     cmd.arg("--bash")
         .arg(&bash_bin)
