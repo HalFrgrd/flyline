@@ -356,7 +356,6 @@ fn flyline_load_common() -> c_int {
 
             if current_input_name.starts_with("readline") {
                 log::trace!("current bash input is readline, replacing it with flyline input");
-                bash_symbols::push_stream(0);
                 setup_bash_input(&raw mut bash_symbols::bash_input);
                 log::set_max_level(log::LevelFilter::Info);
                 return SUCCESS;
@@ -425,6 +424,57 @@ fn flyline_load_common() -> c_int {
     SUCCESS
 }
 
+#[cfg(not(feature = "pre_bash_4_4"))]
+unsafe fn is_flyline_input(input: *const bash_symbols::BashInput) -> bool {
+    let name = unsafe { (*input).name };
+    if name.is_null() {
+        return false;
+    }
+    unsafe {
+        std::ffi::CStr::from_ptr(name)
+            .to_string_lossy()
+            .starts_with("flyline")
+    }
+}
+
+/// Ask Bash's `with_input_from_stdin()` to build a fresh readline `BashInput`
+/// without disturbing the currently active `bash_input` or `stream_list`.
+#[cfg(not(feature = "pre_bash_4_4"))]
+unsafe fn build_readline_bash_input() -> bash_symbols::BashInput {
+    unsafe {
+        let saved_bash_input = std::ptr::read(&raw const bash_symbols::bash_input);
+        let saved_stream_list = bash_symbols::stream_list;
+
+        // Temporarily clear both globals so `with_input_from_stdin()` neither
+        // frees `saved_bash_input.name` nor bails early when an existing
+        // `st_stdin` entry is present in `stream_list`.
+        std::ptr::write_bytes(&raw mut bash_symbols::bash_input, 0, 1);
+        bash_symbols::stream_list = std::ptr::null_mut();
+
+        bash_symbols::with_input_from_stdin();
+        let fresh = std::ptr::read(&raw const bash_symbols::bash_input);
+
+        std::ptr::write(&raw mut bash_symbols::bash_input, saved_bash_input);
+        bash_symbols::stream_list = saved_stream_list;
+
+        fresh
+    }
+}
+
+/// Replace `target` in place with a fresh readline `BashInput`, freeing the
+/// previous heap-allocated `name` if present.
+#[cfg(not(feature = "pre_bash_4_4"))]
+unsafe fn replace_with_readline(target: *mut bash_symbols::BashInput) {
+    unsafe {
+        let fresh = build_readline_bash_input();
+        let old_name = (*target).name;
+        std::ptr::write(target, fresh);
+        if !old_name.is_null() {
+            bash_symbols::locked_xfree(old_name as *mut libc::c_void);
+        }
+    }
+}
+
 // Its easier to just not unload on older bash versions
 // Maybe I could use a fini_array function to unload, but I doubt its worth the effort.
 #[cfg(not(feature = "pre_bash_4_4"))]
@@ -450,24 +500,31 @@ pub extern "C" fn flyline_builtin_unload() {
         return;
     }
 
+    // Never call `pop_stream()` here: when `enable -d flyline` runs inside a
+    // startup file, `source`, `eval`, or `PROMPT_COMMAND`, `bash_input` holds
+    // `parse_and_execute`'s active string stream and popping it corrupts that
+    // stream (SIGSEGV). Instead, replace every flyline `BashInput` in place
+    // (whether active in `bash_input` or saved inside `stream_list`).
     unsafe {
-        if bash_symbols::stream_list.is_null() {
-            log::trace!("stream_list is null, trying to setup readline");
+        let _guard = bash_symbols::BASH_LOCK.lock();
 
-            // we don't have access to yy_readline_(un)get so we can't set it directly
-            // but we can call with_input_from_stdin which will set it up properly
-            bash_symbols::bash_input.stream_type = bash_symbols::StreamType::None;
-            bash_symbols::with_input_from_stdin();
-        } else {
-            let head: &mut bash_symbols::StreamSaver = &mut *bash_symbols::stream_list;
-            let current_input_name =
-                std::ffi::CStr::from_ptr(head.bash_input.name).to_string_lossy();
-            log::trace!(
-                "Found stream_list entry with name: {} and type: {:?}",
-                current_input_name,
-                head.bash_input.stream_type
-            );
-            bash_symbols::pop_stream();
+        if is_flyline_input(&raw const bash_symbols::bash_input) {
+            log::trace!("Active bash_input is flyline; restoring readline in place");
+            replace_with_readline(&raw mut bash_symbols::bash_input);
+        }
+
+        let mut current = bash_symbols::stream_list;
+        let mut idx = 0;
+        while !current.is_null() {
+            if is_flyline_input(&raw const (*current).bash_input) {
+                log::trace!(
+                    "Found flyline input at stream_list[{}]; restoring readline in place",
+                    idx
+                );
+                replace_with_readline(&raw mut (*current).bash_input);
+            }
+            current = (*current).next;
+            idx += 1;
         }
     }
 }
