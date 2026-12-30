@@ -40,6 +40,7 @@ pub(crate) fn handle_char_insertion(
         );
 
         if let Some(closing) = dparser::DParser::closing_char_to_insert_after_insertion(
+            dparser_tokens_cache,
             &tokens_after_insertion,
             c,
             inserted_pos,
@@ -49,7 +50,7 @@ pub(crate) fn handle_char_insertion(
             let closing_pos = buffer.cursor_byte_pos();
             let mut final_tokens = dparser::DParser::parse_and_transfer_auto_inserted_flags(
                 buffer.buffer(),
-                &tokens_after_insertion,
+                dparser_tokens_cache,
             );
 
             if dparser::DParser::mark_auto_inserted_closing(&mut final_tokens, closing, closing_pos)
@@ -502,5 +503,21 @@ mod tests {
         handle_char_insertion(&mut buffer, &mut tokens, '}');
         assert_eq!(buffer.buffer(), "echo ./foo/{}");
         assert_eq!(buffer.cursor_byte_pos(), 13);
+    }
+
+    #[test]
+    fn typing_quotes_inside_auto_closed_pair_keeps_outer_closers_overwritable() {
+        for input in [
+            "echo \"$(echo '1')\"",
+            "echo \"${x:-'1'}\"",
+            "echo \"`echo '1'`\"",
+        ] {
+            let mut buffer = TextBuffer::new("");
+            let mut tokens = parsed(buffer.buffer());
+            for c in input.chars() {
+                handle_char_insertion(&mut buffer, &mut tokens, c);
+            }
+            assert_eq!(buffer.buffer(), input);
+        }
     }
 }
