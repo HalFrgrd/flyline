@@ -41,6 +41,7 @@ pub(crate) fn handle_char_insertion(
 
         if let Some(closing) = dparser::DParser::closing_char_to_insert_after_insertion(
             &tokens_after_insertion,
+            dparser_tokens_cache,
             c,
             inserted_pos,
         ) {
@@ -49,7 +50,7 @@ pub(crate) fn handle_char_insertion(
             let closing_pos = buffer.cursor_byte_pos();
             let mut final_tokens = dparser::DParser::parse_and_transfer_auto_inserted_flags(
                 buffer.buffer(),
-                &tokens_after_insertion,
+                dparser_tokens_cache,
             );
 
             if dparser::DParser::mark_auto_inserted_closing(&mut final_tokens, closing, closing_pos)
@@ -502,5 +503,225 @@ mod tests {
         handle_char_insertion(&mut buffer, &mut tokens, '}');
         assert_eq!(buffer.buffer(), "echo ./foo/{}");
         assert_eq!(buffer.cursor_byte_pos(), 13);
+    }
+
+    /// Simulates typing `typed` one character at a time from an empty buffer, including the
+    /// end-of-frame `parse_and_transfer_auto_inserted_flags` refresh performed by `App`.
+    fn type_chars_from_empty(typed: &str) -> (TextBuffer, Vec<dparser::AnnotatedToken>) {
+        let mut buffer = TextBuffer::new("");
+        let mut tokens = parsed(buffer.buffer());
+
+        for c in typed.chars() {
+            handle_char_insertion(&mut buffer, &mut tokens, c);
+            tokens =
+                dparser::DParser::parse_and_transfer_auto_inserted_flags(buffer.buffer(), &tokens);
+        }
+
+        (buffer, tokens)
+    }
+
+    fn backspace_once(buffer: &mut TextBuffer, tokens: &mut Vec<dparser::AnnotatedToken>) {
+        delete_auto_inserted_closing_if_present(buffer, tokens);
+        buffer.delete_left();
+        *tokens = dparser::DParser::parse_and_transfer_auto_inserted_flags(buffer.buffer(), tokens);
+    }
+
+    // ---- Issue #1079: quotes inside auto-closed constructs ----
+
+    #[test]
+    fn issue_1079_typing_quoted_strings_inside_auto_closed_constructs_overwrites_outer_closers() {
+        let cases = [
+            "echo $(echo '1')",
+            "echo \"$(echo '1')\"",
+            "echo \"$(echo \"1\")\"",
+            "echo \"${x:-'1'}\"",
+            "echo \"${x:-\"1\"}\"",
+            "echo \"`echo '1'`\"",
+            "echo \"('1')\"",
+            "echo \"a=$(echo 1) b=$(echo 2)\"",
+            "echo \"a=$(echo '1') b=$(echo 2)\"",
+            "echo \"$($(echo '1'))\"",
+            "echo \"$($(echo \"1\"))\"",
+            "echo ('1')",
+            "echo ['1']",
+            "echo {'1'}",
+            "echo ${x:-'1'}",
+            "echo `echo '1'`",
+        ];
+
+        for typed in cases {
+            let (buffer, tokens) = type_chars_from_empty(typed);
+            assert_eq!(buffer.buffer(), typed);
+            assert_eq!(buffer.cursor_byte_pos(), typed.len());
+            assert!(tokens.iter().all(|t| {
+                !t.annotations
+                    .closing
+                    .as_ref()
+                    .is_some_and(|c| c.is_auto_inserted)
+            }));
+        }
+    }
+
+    #[test]
+    fn literal_closer_inside_quotes_does_not_consume_outer_closer_until_quote_closes() {
+        // Typing `)` inside `'...'` must insert a literal `)` without consuming the outer `$(`
+        // auto-inserted `)`, and typing the outer `)` after closing the single quote must still
+        // skip the auto-inserted `)`.
+        let mut buffer = TextBuffer::new("");
+        let mut tokens = parsed(buffer.buffer());
+
+        for c in "echo $(echo ".chars() {
+            handle_char_insertion(&mut buffer, &mut tokens, c);
+        }
+        assert_eq!(buffer.buffer(), "echo $(echo )");
+        assert_eq!(buffer.cursor_byte_pos(), 12);
+
+        // Opening single quote auto-closes immediately before the outer `)`.
+        handle_char_insertion(&mut buffer, &mut tokens, '\'');
+        assert_eq!(buffer.buffer(), "echo $(echo '')");
+        assert_eq!(buffer.cursor_byte_pos(), 13);
+
+        // Typing `)` inside the single quotes inserts a literal `)` and keeps both trailing `'`
+        // and `)` as auto-inserted closers.
+        handle_char_insertion(&mut buffer, &mut tokens, ')');
+        assert_eq!(buffer.buffer(), "echo $(echo ')')");
+        assert_eq!(buffer.cursor_byte_pos(), 14);
+
+        // Closing the single quote skips the auto-inserted `'`.
+        handle_char_insertion(&mut buffer, &mut tokens, '\'');
+        assert_eq!(buffer.buffer(), "echo $(echo ')')");
+        assert_eq!(buffer.cursor_byte_pos(), 15);
+
+        // Typing the outer `)` now skips the auto-inserted `)` of `$(...)`.
+        handle_char_insertion(&mut buffer, &mut tokens, ')');
+        assert_eq!(buffer.buffer(), "echo $(echo ')')");
+        assert_eq!(buffer.cursor_byte_pos(), 16);
+    }
+
+    #[test]
+    fn literal_closers_inside_nested_quotes_preserve_all_outer_closers() {
+        let cases = [
+            "echo $(echo ')')",
+            "echo \"$(echo ')')\"",
+            "echo \"$(echo \")\")\"",
+            "echo \"$(echo ')\"')\"",
+            "echo \"${x:-'}'}\"",
+            "echo \"`echo ')'`\"",
+            "echo ['a]b']",
+            "echo {'a}b'}",
+        ];
+
+        for typed in cases {
+            let (buffer, _) = type_chars_from_empty(typed);
+            assert_eq!(buffer.buffer(), typed);
+            assert_eq!(buffer.cursor_byte_pos(), typed.len());
+        }
+    }
+
+    #[test]
+    fn unclosed_quote_does_not_let_typed_closer_eat_shadowed_outer_closer_and_recovers_on_close() {
+        let mut buffer = TextBuffer::new("");
+        let mut tokens = parsed(buffer.buffer());
+
+        for c in "echo $(echo '".chars() {
+            handle_char_insertion(&mut buffer, &mut tokens, c);
+        }
+        assert_eq!(buffer.buffer(), "echo $(echo '')");
+        assert_eq!(buffer.cursor_byte_pos(), 13);
+
+        // Delete the auto-inserted closing single quote so the quote is genuinely unclosed.
+        buffer.delete_right();
+        tokens = dparser::DParser::parse_and_transfer_auto_inserted_flags(buffer.buffer(), &tokens);
+        assert_eq!(buffer.buffer(), "echo $(echo ')");
+        assert_eq!(buffer.cursor_byte_pos(), 13);
+
+        // While the quote is unclosed, typing `)` at the cursor is literal string content and must
+        // NOT overwrite the shadowed outer `)`.
+        handle_char_insertion(&mut buffer, &mut tokens, ')');
+        assert_eq!(buffer.buffer(), "echo $(echo '))");
+        assert_eq!(buffer.cursor_byte_pos(), 14);
+
+        // Once the user closes the single quote manually, the outer `)` becomes structural again
+        // and recovers its auto-inserted flag.
+        handle_char_insertion(&mut buffer, &mut tokens, '\'');
+        assert_eq!(buffer.buffer(), "echo $(echo ')')");
+        assert_eq!(buffer.cursor_byte_pos(), 15);
+
+        // Typing the outer `)` now overwrites the recovered auto-inserted closer.
+        handle_char_insertion(&mut buffer, &mut tokens, ')');
+        assert_eq!(buffer.buffer(), "echo $(echo ')')");
+        assert_eq!(buffer.cursor_byte_pos(), 16);
+    }
+
+    #[test]
+    fn manually_wrapping_existing_word_in_quotes_inside_cmdsubst_preserves_outer_closer_flag() {
+        let mut buffer = TextBuffer::new("");
+        let mut tokens = parsed(buffer.buffer());
+
+        for c in "echo $(echo 1".chars() {
+            handle_char_insertion(&mut buffer, &mut tokens, c);
+        }
+        assert_eq!(buffer.buffer(), "echo $(echo 1)");
+        assert_eq!(buffer.cursor_byte_pos(), 13);
+
+        // Move before `1` and type `'`: before an existing word it does not auto-close, creating a
+        // temporary unclosed quote across edits.
+        buffer.move_left();
+        handle_char_insertion(&mut buffer, &mut tokens, '\'');
+        assert_eq!(buffer.buffer(), "echo $(echo '1)");
+        assert_eq!(buffer.cursor_byte_pos(), 13);
+
+        // Move past `1`, close the quote manually, then type `)` to close `$(...)`.
+        buffer.move_right();
+        handle_char_insertion(&mut buffer, &mut tokens, '\'');
+        assert_eq!(buffer.buffer(), "echo $(echo '1')");
+        assert_eq!(buffer.cursor_byte_pos(), 15);
+
+        handle_char_insertion(&mut buffer, &mut tokens, ')');
+        assert_eq!(buffer.buffer(), "echo $(echo '1')");
+        assert_eq!(buffer.cursor_byte_pos(), 16);
+    }
+
+    #[test]
+    fn escaped_quotes_inside_auto_closed_strings_and_expansions_preserve_outer_closers() {
+        let cases = [
+            "echo \"\\\"1\\\"\"",
+            "echo \"\\n\"",
+            "echo \"\\\\\"",
+            "echo \"$(echo \"\\\"1\\\"\")\"",
+            "echo \"$(echo \"it's\")\"",
+            "echo $(echo $'\\'')",
+            "echo \\\"hello\\\"",
+            "echo \\(1\\)",
+        ];
+
+        for typed in cases {
+            let (buffer, _) = type_chars_from_empty(typed);
+            assert_eq!(buffer.buffer(), typed);
+            assert_eq!(buffer.cursor_byte_pos(), typed.len());
+        }
+    }
+
+    #[test]
+    fn backspacing_inner_quote_pair_inside_nested_expansion_keeps_outer_closers_auto_inserted() {
+        let mut buffer = TextBuffer::new("");
+        let mut tokens = parsed(buffer.buffer());
+
+        for c in "echo \"$(echo '".chars() {
+            handle_char_insertion(&mut buffer, &mut tokens, c);
+        }
+        assert_eq!(buffer.buffer(), "echo \"$(echo '')\"");
+        assert_eq!(buffer.cursor_byte_pos(), 14);
+
+        // Backspace removes the inner `''` pair while keeping `)` and `"` auto-inserted.
+        backspace_once(&mut buffer, &mut tokens);
+        assert_eq!(buffer.buffer(), "echo \"$(echo )\"");
+        assert_eq!(buffer.cursor_byte_pos(), 13);
+
+        handle_char_insertion(&mut buffer, &mut tokens, '1');
+        handle_char_insertion(&mut buffer, &mut tokens, ')');
+        handle_char_insertion(&mut buffer, &mut tokens, '"');
+        assert_eq!(buffer.buffer(), "echo \"$(echo 1)\"");
+        assert_eq!(buffer.cursor_byte_pos(), 16);
     }
 }
