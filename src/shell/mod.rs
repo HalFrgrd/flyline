@@ -154,6 +154,16 @@ pub trait ShellBackend: Sync {
     /// Fully expand a shell path string (quotes, tilde, vars, subshell) into an absolute path.
     fn expand_path(&self, path: &str) -> String;
 
+    /// Fully expand a path that is *completion candidate text*, not shell input.
+    ///
+    /// Candidate text is literal: a filename such as ``a`b.txt`` is not a command
+    /// substitution. The default implementation performs only the small amount
+    /// of expansion needed to locate the candidate, without asking the host
+    /// shell to parse it again.
+    fn expand_completion_candidate(&self, candidate: &str) -> String {
+        expand_literal_path(candidate, &self.cwd(), &|name| self.env_var(name))
+    }
+
     /// Expand a shell word into a filename (quote removal, tilde and variable expansion).
     fn expand_filename(&self, filename: &str) -> String;
 
@@ -276,6 +286,195 @@ pub trait ShellBackend: Sync {
     fn deprep_terminal(&self) {}
 }
 
+/// Expand a completion candidate without feeding it back to the shell parser.
+///
+/// Completion values are filenames or argument values, so command
+/// substitutions and globbing must remain literal. We still remove the quoting
+/// Bash used for the value, expand a leading `~`, expand ordinary environment
+/// variables, and make relative paths absolute for filesystem checks.
+pub fn expand_literal_path(
+    candidate: &str,
+    cwd: &str,
+    env_var: &dyn Fn(&str) -> Option<String>,
+) -> String {
+    let expanded = expand_literal_filename(candidate, env_var);
+    if expanded.is_empty() {
+        return cwd.to_string();
+    }
+
+    if std::path::Path::new(&expanded).is_absolute() {
+        expanded
+    } else {
+        std::path::Path::new(cwd)
+            .join(expanded)
+            .to_string_lossy()
+            .into_owned()
+    }
+}
+
+fn expand_literal_filename(candidate: &str, env_var: &dyn Fn(&str) -> Option<String>) -> String {
+    let mut result = String::new();
+    let mut chars = candidate.chars().peekable();
+
+    // Tilde expansion applies only to an unquoted leading `~`.
+    if let Some(rest) = candidate.strip_prefix('~')
+        && (rest.is_empty() || rest.starts_with('/'))
+    {
+        chars.next();
+        if let Some(home) = env_var("HOME") {
+            result.push_str(&home);
+        } else {
+            result.push('~');
+        }
+    }
+
+    let mut quote = None;
+    while let Some(c) = chars.next() {
+        match quote {
+            Some('\'') => {
+                if c == '\'' {
+                    quote = None;
+                } else {
+                    result.push(c);
+                }
+            }
+            Some('"') => match c {
+                '"' => quote = None,
+                '\\' => match chars.peek() {
+                    Some('$' | '"' | '\\' | '\n') => result.push(chars.next().unwrap()),
+                    _ => result.push('\\'),
+                },
+                '`' => copy_backtick_literal(&mut chars, &mut result),
+                '$' if chars.peek() == Some(&'(') => {
+                    copy_dollar_paren_literal(&mut chars, &mut result)
+                }
+                '$' => expand_literal_var(&mut chars, &mut result, env_var),
+                _ => result.push(c),
+            },
+            None => match c {
+                '\'' | '"' => quote = Some(c),
+                '\\' => {
+                    if let Some(escaped) = chars.next() {
+                        result.push(escaped);
+                    }
+                }
+                '`' => copy_backtick_literal(&mut chars, &mut result),
+                '$' if chars.peek() == Some(&'(') => {
+                    copy_dollar_paren_literal(&mut chars, &mut result)
+                }
+                '$' => expand_literal_var(&mut chars, &mut result, env_var),
+                _ => result.push(c),
+            },
+            _ => unreachable!(),
+        }
+    }
+
+    result
+}
+
+fn copy_backtick_literal(
+    chars: &mut std::iter::Peekable<std::str::Chars<'_>>,
+    result: &mut String,
+) {
+    result.push('`');
+    let mut escaped = false;
+    for c in chars.by_ref() {
+        result.push(c);
+        if escaped {
+            escaped = false;
+        } else if c == '\\' {
+            escaped = true;
+        } else if c == '`' {
+            break;
+        }
+    }
+}
+
+fn copy_dollar_paren_literal(
+    chars: &mut std::iter::Peekable<std::str::Chars<'_>>,
+    result: &mut String,
+) {
+    result.push('$');
+    result.push(chars.next().unwrap());
+    let mut depth = 1;
+    let mut quote = None;
+    let mut escaped = false;
+    for c in chars.by_ref() {
+        result.push(c);
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        if c == '\\' {
+            escaped = true;
+            continue;
+        }
+        if let Some(q) = quote {
+            if c == q {
+                quote = None;
+            }
+            continue;
+        }
+        if c == '\'' || c == '"' {
+            quote = Some(c);
+        } else if c == '(' {
+            depth += 1;
+        } else if c == ')' {
+            depth -= 1;
+            if depth == 0 {
+                break;
+            }
+        }
+    }
+}
+
+fn expand_literal_var(
+    chars: &mut std::iter::Peekable<std::str::Chars<'_>>,
+    result: &mut String,
+    env_var: &dyn Fn(&str) -> Option<String>,
+) {
+    if chars.peek() == Some(&'{') {
+        chars.next();
+        let mut name = String::new();
+        while let Some(&c) = chars.peek() {
+            if c == '}' {
+                chars.next();
+                if let Some(value) = env_var(&name) {
+                    result.push_str(&value);
+                } else {
+                    result.push_str("${");
+                    result.push_str(&name);
+                    result.push('}');
+                }
+                return;
+            }
+            name.push(c);
+            chars.next();
+        }
+        result.push_str("${");
+        result.push_str(&name);
+        return;
+    }
+
+    let mut name = String::new();
+    while let Some(&c) = chars.peek() {
+        if c.is_ascii_alphanumeric() || c == '_' {
+            name.push(c);
+            chars.next();
+        } else {
+            break;
+        }
+    }
+    if name.is_empty() {
+        result.push('$');
+    } else if let Some(value) = env_var(&name) {
+        result.push_str(&value);
+    } else {
+        result.push('$');
+        result.push_str(&name);
+    }
+}
+
 #[cfg(not(test))]
 pub mod bash;
 
@@ -346,6 +545,26 @@ mod tests {
         ));
 
         assert_eq!(tb.expand_path("~/foo"), "/home/john/foo");
+    }
+
+    /// Completion candidates are file names, not shell source, so command
+    /// substitutions and globbing remain literal while basic path expansion
+    /// still makes filesystem checks useful.
+    #[test]
+    fn completion_candidate_expansion_is_literal_and_shell_free() {
+        let tb = TestBackend::new();
+        tb.set_env("X", "value");
+        let cwd = tb.cwd();
+        let expand =
+            |candidate: &str| expand_literal_path(candidate, &cwd, &|name| tb.env_var(name));
+
+        assert_eq!(expand("a`b.txt"), format!("{cwd}/a`b.txt"));
+        assert_eq!(expand("x$(echo hi).txt"), format!("{cwd}/x$(echo hi).txt"));
+        assert_eq!(expand("x$(echo $X).txt"), format!("{cwd}/x$(echo $X).txt"));
+        assert_eq!(expand("x`echo $X`.txt"), format!("{cwd}/x`echo $X`.txt"));
+        assert_eq!(expand("$X/file.txt"), format!("{cwd}/value/file.txt"));
+        assert_eq!(expand(r"\$X/file.txt"), format!("{cwd}/$X/file.txt"));
+        assert_eq!(expand("~/file.txt"), "/home/john/file.txt");
     }
 
     #[test]
