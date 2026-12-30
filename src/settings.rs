@@ -188,7 +188,8 @@ pub struct AgentModeCommand {
     /// user-supplied command string on whitespace.
     pub command: Vec<String>,
     /// Optional system prompt prepended to the buffer when invoking AI mode.
-    /// When set, the subprocess receives `"<system_prompt>\n<buffer>"` as its final argument.
+    /// When set, the subprocess receives `"<system_prompt>\n<context>...</context>\n<buffer>"`
+    /// as its final argument. See [`crate::agent_mode::build_agent_prompt`].
     pub system_prompt: Option<String>,
 }
 

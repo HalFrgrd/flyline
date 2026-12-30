@@ -396,6 +396,63 @@ pub fn parse_ai_output(raw: &str) -> anyhow::Result<AiOutputParsed> {
     })
 }
 
+/// Build the final argument for the agent command.
+///
+/// Without a system prompt, the function returns the buffer unchanged. Wrapper
+/// scripts then keep full control. With a system prompt, a `<context>` block
+/// goes between the prompt and the buffer. The block holds the working
+/// directory, the last history entry and `$?`. Requests like "same but
+/// recursive" then have something to refer to. `last_command` comes from
+/// history, so a command that history excludes (for example with
+/// `HISTCONTROL=ignorespace`) never reaches the agent. The history entry and
+/// `$?` are on separate lines because `$?` may belong to such a hidden command.
+pub fn build_agent_prompt(
+    system_prompt: Option<&str>,
+    cwd: &str,
+    last_command: Option<&str>,
+    exit_status: i32,
+    buffer: &str,
+) -> String {
+    let Some(prompt) = system_prompt else {
+        return buffer.to_string();
+    };
+    let mut context = format!("cwd: {cwd}\n");
+    if let Some(command) = last_command {
+        let command = cap_last_command(command);
+        context.push_str(&format!("last history entry: {command}\n"));
+    }
+    context.push_str(&format!("last exit status: {exit_status}\n"));
+    format!("{prompt}\n<context>\n{context}</context>\n{buffer}")
+}
+
+/// Environment variables for the agent process. Wrapper scripts get the same
+/// context from them without a system prompt. Flyline always sets them, so a
+/// value from the environment of the shell never reaches the agent.
+pub fn last_command_env(
+    last_command: Option<&str>,
+    exit_status: i32,
+) -> [(&'static str, String); 2] {
+    [
+        (
+            "FLYLINE_LAST_COMMAND",
+            cap_last_command(last_command.unwrap_or_default()).to_string(),
+        ),
+        ("FLYLINE_LAST_EXIT_STATUS", exit_status.to_string()),
+    ]
+}
+
+/// Linux rejects an argv or environment string over 128 KiB (E2BIG). Spawn
+/// also rejects NUL bytes, and a corrupted history file can contain them.
+/// Either problem would make every agent spawn fail.
+fn cap_last_command(command: &str) -> &str {
+    const MAX_CHARS: usize = 4096;
+    let command = command.split('\0').next().unwrap_or_default();
+    command
+        .char_indices()
+        .nth(MAX_CHARS)
+        .map_or(command, |(end, _)| &command[..end])
+}
+
 const EXAMPLE_AGENT_MODE: &str = include_str!("../examples/agent_mode.sh");
 
 /// Extract the command executable name from a `--command '...'` argument in a
@@ -471,6 +528,65 @@ mod tests {
             &palette,
             "",
         )
+    }
+
+    #[test]
+    fn test_build_agent_prompt_without_system_prompt_passes_buffer_through() {
+        assert_eq!(
+            build_agent_prompt(None, "/src", Some("make"), 2, "fix it"),
+            "fix it"
+        );
+    }
+
+    #[test]
+    fn test_build_agent_prompt_adds_context_block() {
+        assert_eq!(
+            build_agent_prompt(
+                Some("PROMPT"),
+                "/src",
+                Some("tar xzf a.tgz -C /opt"),
+                2,
+                "fix it"
+            ),
+            "PROMPT\n<context>\ncwd: /src\nlast history entry: tar xzf a.tgz -C /opt\nlast exit status: 2\n</context>\nfix it"
+        );
+    }
+
+    #[test]
+    fn test_build_agent_prompt_with_empty_history() {
+        assert_eq!(
+            build_agent_prompt(Some("PROMPT"), "/src", None, 0, "list files"),
+            "PROMPT\n<context>\ncwd: /src\nlast exit status: 0\n</context>\nlist files"
+        );
+    }
+
+    #[test]
+    fn test_unspawnable_last_command_still_spawns() {
+        for last in ["x".repeat(200 * 1024), "make\0\0\0".to_string()] {
+            let status = std::process::Command::new("true")
+                .envs(last_command_env(Some(&last), 0))
+                .arg(build_agent_prompt(Some("P"), "/", Some(&last), 0, "fix it"))
+                .status();
+            assert!(status.as_ref().is_ok_and(|s| s.success()), "{status:?}");
+        }
+    }
+
+    #[test]
+    fn test_last_command_env_is_always_set() {
+        assert_eq!(
+            last_command_env(Some("make"), 2),
+            [
+                ("FLYLINE_LAST_COMMAND", "make".to_string()),
+                ("FLYLINE_LAST_EXIT_STATUS", "2".to_string()),
+            ]
+        );
+        assert_eq!(
+            last_command_env(None, 0),
+            [
+                ("FLYLINE_LAST_COMMAND", String::new()),
+                ("FLYLINE_LAST_EXIT_STATUS", "0".to_string()),
+            ]
+        );
     }
 
     #[test]
