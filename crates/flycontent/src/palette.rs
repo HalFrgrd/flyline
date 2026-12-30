@@ -198,6 +198,32 @@ pub enum PaletteStyleKind {
     SelectedText,
     #[strum(message = "Syntax highlighting for bash reserved words (e.g. if, while, for)")]
     BashReserved,
+    #[strum(message = "Path highlighting override for existing regular files in the buffer")]
+    PathFile,
+    #[strum(message = "Path highlighting override for existing directories in the buffer")]
+    PathDirectory,
+    #[strum(message = "Path highlighting override for symlinks to existing targets in the buffer")]
+    PathSymlink,
+    #[strum(message = "Path highlighting override for broken symlinks in the buffer")]
+    PathBrokenSymlink,
+    #[strum(message = "Path highlighting override for executable files in the buffer")]
+    PathExecutable,
+    #[strum(message = "Path highlighting override for setuid files in the buffer")]
+    PathSetuid,
+    #[strum(message = "Path highlighting override for setgid files in the buffer")]
+    PathSetgid,
+    #[strum(message = "Path highlighting override for sticky directories in the buffer")]
+    PathStickyDirectory,
+    #[strum(message = "Path highlighting override for named pipes in the buffer")]
+    PathFifo,
+    #[strum(message = "Path highlighting override for sockets in the buffer")]
+    PathSocket,
+    #[strum(message = "Path highlighting override for character devices in the buffer")]
+    PathCharDevice,
+    #[strum(message = "Path highlighting override for block devices in the buffer")]
+    PathBlockDevice,
+    #[strum(message = "Path highlighting override for http(s) URLs in the buffer")]
+    PathUrl,
     #[strum(message = "Style for the right click context menu background")]
     RightClickMenu,
     #[strum(message = "Style for the completion menu scrollbar")]
@@ -210,6 +236,18 @@ pub enum PaletteStyleKind {
     RainbowBracket3,
     #[strum(message = "Rainbow bracket/quote colour for nesting depth 4")]
     RainbowBracket4,
+}
+
+/// Number of `path-*` slots. They are the contiguous run of
+/// [`PaletteStyleKind`] variants from `PathFile` to `PathUrl`.
+const PATH_SLOTS: usize =
+    PaletteStyleKind::PathUrl as usize - PaletteStyleKind::PathFile as usize + 1;
+
+/// Index of a `path-*` kind in [`Palette::path_overrides`].
+fn path_slot(kind: PaletteStyleKind) -> Option<usize> {
+    (kind as usize)
+        .checked_sub(PaletteStyleKind::PathFile as usize)
+        .filter(|&slot| slot < PATH_SLOTS)
 }
 
 /// The colour palette.  One [`Style`] per slot.
@@ -239,6 +277,8 @@ pub struct Palette {
     key_sequence_style: Style,
     selected_text: Style,
     bash_reserved: Style,
+    /// Overrides for path highlighting, indexed by [`path_slot`].
+    path_overrides: [Option<Style>; PATH_SLOTS],
     right_click_menu: Style,
     scrollbar: Style,
     rainbow_brackets: [Style; 4],
@@ -327,6 +367,12 @@ impl Palette {
         self.bash_reserved
     }
 
+    /// The user's override for a `path-*` slot, if any. `None` means the style
+    /// is derived from `LS_COLORS` (or the built-in defaults).
+    pub fn path_override(&self, kind: PaletteStyleKind) -> Option<Style> {
+        path_slot(kind).and_then(|i| self.path_overrides[i])
+    }
+
     pub fn right_click_menu(&self) -> Style {
         self.right_click_menu
     }
@@ -372,6 +418,24 @@ impl Palette {
             PaletteStyleKind::RainbowBracket2 => self.rainbow_brackets[1] = style,
             PaletteStyleKind::RainbowBracket3 => self.rainbow_brackets[2] = style,
             PaletteStyleKind::RainbowBracket4 => self.rainbow_brackets[3] = style,
+            // The remaining kinds are the `path-*` slots.
+            _ => {
+                if let Some(slot) = path_slot(kind) {
+                    self.path_overrides[slot] = Some(style);
+                }
+            }
+        }
+    }
+
+    /// Remove a path-highlighting override so the style is derived from
+    /// `LS_COLORS` or the built-in default again.
+    pub fn clear_path_override(&mut self, kind: PaletteStyleKind) -> bool {
+        match path_slot(kind) {
+            Some(i) => {
+                self.path_overrides[i] = None;
+                true
+            }
+            None => false,
         }
     }
 
@@ -416,6 +480,7 @@ impl Palette {
             bash_reserved: Style::default()
                 .fg(Color::Yellow)
                 .add_modifier(Modifier::BOLD),
+            path_overrides: [None; PATH_SLOTS],
             right_click_menu: Style::default().fg(Color::Black).bg(Color::Gray),
             scrollbar: Style::default()
                 .fg(Color::White)
@@ -467,6 +532,7 @@ impl Palette {
             bash_reserved: Style::default()
                 .fg(Color::Blue)
                 .add_modifier(Modifier::BOLD),
+            path_overrides: [None; PATH_SLOTS],
             right_click_menu: Style::default().fg(Color::Black).bg(Color::Gray),
             scrollbar: Style::default().fg(Color::Black).bg(Color::Gray),
             rainbow_brackets: [

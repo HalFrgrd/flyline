@@ -47,6 +47,7 @@ pub mod hostnames;
 mod iter_first_last;
 mod kill_on_drop_child;
 mod logging;
+mod ls_colors;
 mod mouse_state;
 pub mod path;
 mod prompt_manager;
