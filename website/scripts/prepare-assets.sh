@@ -12,7 +12,7 @@ if [ -z "${UNKERNEL_TAG:-}" ] && [ -f "$WEBSITE_DIR/node_modules/unkernel/packag
 else
   UNKERNEL_TAG="${UNKERNEL_TAG:-v0.3.0-261202-b033dc7}"
 fi
-FLYLINE_TAG="${FLYLINE_TAG:-v1.11.0}"
+FLYLINE_TAG="${FLYLINE_TAG:-v1.12.0}"
 
 mkdir -p "$WEBSITE_DIR/public/distros" "$WEBSITE_DIR/.cache/apks" "$WORK_DIR/rootfs"
 

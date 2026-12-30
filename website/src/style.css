@@ -94,7 +94,8 @@ body {
 .terminal-window {
   width: 100%;
   border: 1px solid var(--border);
-  border-radius: 2px;
+  border-radius: 8px;
+  overflow: hidden;
   background: var(--term-surface);
 }
 
@@ -219,7 +220,7 @@ body {
   color: var(--text);
   background: #161616;
   border: 1px solid var(--border);
-  border-radius: 2px;
+  border-radius: 4px;
   padding: 0.06em 0.35em;
 }
 
@@ -231,7 +232,7 @@ body {
   padding: 0.7rem 0.9rem;
   background: var(--code-surface);
   border: 1px solid var(--border);
-  border-radius: 2px;
+  border-radius: 6px;
 }
 
 .cmd-code {
@@ -268,25 +269,48 @@ body {
 .copy-btn {
   appearance: none;
   flex-shrink: 0;
-  background: transparent;
-  border: 1px solid #3d3d3d;
-  border-radius: 2px;
-  color: #d4d4d4;
-  font-family: var(--mono);
-  font-size: 0.76rem;
-  padding: 0.25rem 0.6rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: none;
+  border: none;
+  padding: 0.25rem;
+  margin: -0.25rem;
+  color: var(--muted);
   cursor: pointer;
+  transition: color 0.12s ease;
 }
 
 .copy-btn:hover:not(:disabled) {
   color: var(--text);
-  border-color: var(--border-strong);
-  background: #161616;
+}
+
+.copy-btn:focus-visible {
+  outline: 1px solid var(--border-strong);
+  outline-offset: 0;
+  border-radius: 3px;
 }
 
 .copy-btn:disabled {
   opacity: 0.35;
   cursor: default;
+}
+
+.copy-btn .icon-check {
+  display: none;
+}
+
+.copy-btn.copied,
+.copy-btn.copied:hover:not(:disabled) {
+  color: #56e88e;
+}
+
+.copy-btn.copied .icon-copy {
+  display: none;
+}
+
+.copy-btn.copied .icon-check {
+  display: block;
 }
 
 /* Collapsible raw script */
@@ -351,7 +375,8 @@ body {
 .script-panel {
   margin-top: 0.5rem;
   border: 1px solid var(--border);
-  border-radius: 2px;
+  border-radius: 6px;
+  overflow: hidden;
   background: var(--code-surface);
 }
 

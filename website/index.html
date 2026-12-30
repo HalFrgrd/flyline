@@ -62,7 +62,21 @@
 
         <div class="cmd-row">
           <code id="install-cmd" class="cmd-code"><span class="tok-cmd">source</span> <span class="tok-bracket">&lt;(</span><span class="tok-cmd">curl</span> <span class="tok-flag">-sSfL</span> <a class="tok-url" href="/install" target="_blank" rel="noreferrer">https://flyline.sh/install</a><span class="tok-bracket">)</span></code>
-          <button id="btn-copy-cmd" class="copy-btn" type="button">copy</button>
+          <button
+            id="btn-copy-cmd"
+            class="copy-btn"
+            type="button"
+            aria-label="Copy install command"
+            title="Copy"
+          >
+            <svg class="icon-copy" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="6" y="6" width="8" height="8" rx="1.5" />
+              <path d="M3.5 10A1.5 1.5 0 0 1 2 8.5v-5A1.5 1.5 0 0 1 3.5 2h5A1.5 1.5 0 0 1 10 3.5" />
+            </svg>
+            <svg class="icon-check" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M3 8.5 6.5 12 13 4.5" />
+            </svg>
+          </button>
         </div>
 
         <details class="script-details">
@@ -75,7 +89,22 @@
           <div class="script-panel">
             <div class="script-toolbar">
               <span class="script-path">/install</span>
-              <button id="btn-copy-script" class="copy-btn" type="button" disabled>copy script</button>
+              <button
+                id="btn-copy-script"
+                class="copy-btn"
+                type="button"
+                aria-label="Copy install script"
+                title="Copy script"
+                disabled
+              >
+                <svg class="icon-copy" width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <rect x="6" y="6" width="8" height="8" rx="1.5" />
+                  <path d="M3.5 10A1.5 1.5 0 0 1 2 8.5v-5A1.5 1.5 0 0 1 3.5 2h5A1.5 1.5 0 0 1 10 3.5" />
+                </svg>
+                <svg class="icon-check" width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M3 8.5 6.5 12 13 4.5" />
+                </svg>
+              </button>
             </div>
             <pre class="script-box"><code id="install-script" class="hljs language-bash">Loading…</code></pre>
           </div>

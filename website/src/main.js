@@ -25,18 +25,22 @@ let currentShell = null;
 let resizeTimer = null;
 
 function wireCopyButton(button, getText) {
+  let resetTimer = null;
+  const defaultTitle = button.title;
   button.addEventListener("click", async () => {
     const text = getText();
     if (!text) return;
     try {
       await navigator.clipboard.writeText(text);
-      const prev = button.textContent;
-      button.textContent = "copied";
-      setTimeout(() => {
-        button.textContent = prev;
+      button.classList.add("copied");
+      button.title = "Copied";
+      clearTimeout(resetTimer);
+      resetTimer = setTimeout(() => {
+        button.classList.remove("copied");
+        button.title = defaultTitle;
       }, 1500);
     } catch {
-      button.textContent = "failed";
+      // Clipboard API may be unavailable in non-secure contexts
     }
   });
 }
