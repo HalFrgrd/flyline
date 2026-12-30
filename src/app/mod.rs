@@ -381,6 +381,7 @@ pub(crate) struct App<'a> {
     /// Timestamp of the last draw operation.
     pub(super) last_draw_time: std::time::Instant,
     pub(super) needs_screen_cleared: bool,
+    pub(super) needs_screen_cleared_preserving_scrollback: bool,
     pub(super) needs_full_redraw: bool,
     pub(super) emitted_prompt_marks: shell_integration::EmittedPromptMarks,
     /// Last key event, context expression, and action dispatched.
@@ -558,6 +559,7 @@ impl<'a> App<'a> {
             tooltip: None,
             last_draw_time: std::time::Instant::now(),
             needs_screen_cleared: false,
+            needs_screen_cleared_preserving_scrollback: false,
             needs_full_redraw: false,
             emitted_prompt_marks: shell_integration::EmittedPromptMarks::default(),
             last_key: None,
@@ -863,6 +865,20 @@ impl<'a> App<'a> {
                     log::error!("Failed to resync inline viewport after bash command: {}", e);
                 }
 
+                // Done before building the frame: clear_screen() moves the inline
+                // viewport to row 0, and create_content() lays out popups for the
+                // viewport's current row.
+                let screen_cleared_preserving_scrollback =
+                    self.needs_screen_cleared_preserving_scrollback;
+                if screen_cleared_preserving_scrollback {
+                    self.needs_screen_cleared_preserving_scrollback = false;
+                    // CSI 22 J scrolls the screen contents into scrollback before
+                    // clearing it (supported by kitty and ghostty).
+                    let _ = crate::flush_stdout!("\x1b[H\x1b[22J");
+                    // Then reset flyline's viewport and cursor state to match.
+                    let _ = self.terminal.clear_screen();
+                }
+
                 let frame_area = self.terminal.get_frame().area();
 
                 let content =
@@ -870,7 +886,8 @@ impl<'a> App<'a> {
 
                 self.terminal.backend_mut().begin_synchronized_update();
 
-                let was_screen_cleared = self.needs_screen_cleared;
+                let was_screen_cleared =
+                    self.needs_screen_cleared || screen_cleared_preserving_scrollback;
                 if self.needs_screen_cleared {
                     self.needs_screen_cleared = false;
                     let _ = self.terminal.clear_screen();
