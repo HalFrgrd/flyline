@@ -750,7 +750,7 @@ Options:
           Possible values:
           - none:            Send no shell integration codes
           - only-prompt-pos: Only send the escape codes that report prompt start/end positions
-          - full:            Send the full set of shell integration codes: prompt positions, execution start/end codes, and cursor-position reporting
+          - full:            Send the full set of shell integration codes: prompt positions, execution start/end codes, and working directory updates. This is the default
 
       --enable-extended-key-codes [<ENABLE_EXTENDED_KEY_CODES>]
           Whether to request the use of extended (kitty-protocol) keyboard codes during startup. Enabled by default; pass `--enable-extended-key-codes false` to disable it on terminals that misbehave when the request is sent
